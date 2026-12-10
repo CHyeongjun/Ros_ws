@@ -233,6 +233,31 @@ void ConeDriver::findNearestConePair(
   }
 }
 
+const ConeCluster * ConeDriver::findNextWallCone(
+  const std::vector<ConeCluster> & clusters,
+  const ConeCluster * base_cone,
+  const ConeCluster * exclude_a,
+  const ConeCluster * exclude_b) const
+{
+  const ConeCluster * next_cone = nullptr;
+  double best_dist = max_detect_range_;
+
+  for (const auto & cluster : clusters) {
+    if (&cluster == base_cone || &cluster == exclude_a || &cluster == exclude_b) {
+      continue;
+    }
+    if (cluster.width > max_cone_diameter_ || cluster.x <= base_cone->x + 0.05) {
+      continue;
+    }
+    const double dist = std::hypot(cluster.x - base_cone->x, cluster.y - base_cone->y);
+    if (dist < best_dist) {
+      best_dist = dist;
+      next_cone = &cluster;
+    }
+  }
+  return next_cone;
+}
+
 bool ConeDriver::isMidpointBlocked(
   const std::vector<ScanPoint> & points,
   double mid_angle,
@@ -251,29 +276,37 @@ bool ConeDriver::findConePairMidpoint(
   double & target_angle,
   double & pair_angle) const
 {
-  const ConeCluster * nearest_left = nullptr;
-  const ConeCluster * nearest_right = nullptr;
-  findNearestConePair(clusters, nearest_left, nearest_right);
-
-  if (nearest_left == nullptr || nearest_right == nullptr) {
+  const ConeCluster * left_near = nullptr;
+  const ConeCluster * right_near = nullptr;
+  findNearestConePair(clusters, left_near, right_near);
+  if (left_near == nullptr || right_near == nullptr) {
     return false;
   }
 
-  const double pair_width = std::hypot(
-    nearest_left->x - nearest_right->x, nearest_left->y - nearest_right->y);
+  const double pair_width =
+    std::hypot(left_near->x - right_near->x, left_near->y - right_near->y);
   if (pair_width < min_gap_width_) {
     return false;
   }
 
-  const double mid_x = 0.5 * (nearest_left->x + nearest_right->x);
-  const double mid_y = 0.5 * (nearest_left->y + nearest_right->y);
+  // Group each side with 1 additional cone ahead (L1+L2, R1+R2) to anticipate sharp curves.
+  const ConeCluster * left_next = findNextWallCone(clusters, left_near, right_near, nullptr);
+  const ConeCluster * right_next = findNextWallCone(clusters, right_near, left_near, left_next);
+
+  const double lx = left_next ? 0.5 * (left_near->x + left_next->x) : left_near->x;
+  const double ly = left_next ? 0.5 * (left_near->y + left_next->y) : left_near->y;
+  const double rx = right_next ? 0.5 * (right_near->x + right_next->x) : right_near->x;
+  const double ry = right_next ? 0.5 * (right_near->y + right_next->y) : right_near->y;
+
+  const double mid_x = 0.5 * (lx + rx);
+  const double mid_y = 0.5 * (ly + ry);
   const double mid_angle = std::atan2(mid_y, mid_x);
   if (isMidpointBlocked(points, mid_angle, std::hypot(mid_x, mid_y))) {
     return false;
   }
 
   target_angle = mid_angle;
-  pair_angle = nearest_left->angle - nearest_right->angle;
+  pair_angle = left_near->angle - right_near->angle;
   return true;
 }
 

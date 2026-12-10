@@ -57,6 +57,11 @@ private:
     const std::vector<ConeCluster> & clusters,
     const ConeCluster *& nearest_left,
     const ConeCluster *& nearest_right) const;
+  const ConeCluster * findNextWallCone(
+    const std::vector<ConeCluster> & clusters,
+    const ConeCluster * base_cone,
+    const ConeCluster * exclude_a,
+    const ConeCluster * exclude_b) const;
   bool isMidpointBlocked(
     const std::vector<ScanPoint> & points,
     double mid_angle,
