@@ -23,6 +23,11 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
   const double min_gap_angle_deg =
     this->declare_parameter<double>("min_gap_angle_deg", 20.0);
   min_gap_angle_rad_ = min_gap_angle_deg * M_PI / 180.0;
+  front_block_distance_ = this->declare_parameter<double>("front_block_distance", 0.24);
+  const double front_block_half_angle_deg =
+    this->declare_parameter<double>("front_block_half_angle_deg", 30.0);
+  front_block_half_angle_rad_ = front_block_half_angle_deg * M_PI / 180.0;
+  pivot_turn_speed_ = this->declare_parameter<double>("pivot_turn_speed", 0.8);
   linear_speed_ = this->declare_parameter<double>("linear_speed", 0.12);
   angular_kp_ = this->declare_parameter<double>("angular_kp", 1.5);
   max_angular_speed_ = this->declare_parameter<double>("max_angular_speed", 1.2);
@@ -41,11 +46,13 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
 
   RCLCPP_INFO(
     this->get_logger(),
-    "ConeDriver initialized (timeout: %.2f s, range: %.2f m, half_fov: %.1f deg, safety_radius: %.3f m)",
+    "ConeDriver initialized (timeout: %.2f s, range: %.2f m, half_fov: %.1f deg, "
+    "safety_radius: %.3f m, front_block: %.2f m)",
     scan_timeout_sec_,
     max_detect_range_,
     forward_fov_half_deg,
-    safety_radius_);
+    safety_radius_,
+    front_block_distance_);
 }
 
 double ConeDriver::normalizeAngle(double angle)
@@ -181,6 +188,61 @@ double ConeDriver::applySafetyBubbleAvoidance(
   return std::clamp(corrected, -forward_fov_half_rad_, forward_fov_half_rad_);
 }
 
+bool ConeDriver::isFrontBlocked(const std::vector<ScanPoint> & points) const
+{
+  for (const auto & pt : points) {
+    if (std::abs(pt.angle) <= front_block_half_angle_rad_ && pt.range <= front_block_distance_) {
+      return true;
+    }
+  }
+  return false;
+}
+
+double ConeDriver::chooseWiderSideTurnDirection(
+  const sensor_msgs::msg::LaserScan & scan) const
+{
+  double left_sum = 0.0;
+  double right_sum = 0.0;
+  int left_count = 0;
+  int right_count = 0;
+
+  const double min_valid_range = std::max(static_cast<double>(scan.range_min), 0.01);
+  const double max_range = static_cast<double>(scan.range_max);
+
+  for (std::size_t i = 0; i < scan.ranges.size(); ++i) {
+    const double raw_angle =
+      static_cast<double>(scan.angle_min) +
+      static_cast<double>(i) * static_cast<double>(scan.angle_increment);
+    const double angle = normalizeAngle(raw_angle);
+
+    if (std::abs(angle) > forward_fov_half_rad_ || std::abs(angle) < 1e-4) {
+      continue;
+    }
+
+    const float raw_range = scan.ranges[i];
+    double eff_range = 0.0;
+    if (std::isinf(raw_range) && raw_range > 0.0f) {
+      eff_range = max_range;
+    } else if (std::isfinite(raw_range) && static_cast<double>(raw_range) >= min_valid_range) {
+      eff_range = std::min(static_cast<double>(raw_range), max_range);
+    } else {
+      continue;
+    }
+
+    if (angle > 0.0) {
+      left_sum += eff_range;
+      ++left_count;
+    } else {
+      right_sum += eff_range;
+      ++right_count;
+    }
+  }
+
+  const double left_avg = (left_count > 0) ? (left_sum / left_count) : 0.0;
+  const double right_avg = (right_count > 0) ? (right_sum / right_count) : 0.0;
+  return (left_avg >= right_avg) ? 1.0 : -1.0;
+}
+
 void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
 {
   last_scan_time_ = this->now();
@@ -225,11 +287,36 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
 
   double target_angle = 0.0;
   if (!findLargestGapCenter(forward_points, target_angle)) {
-    publishStop();
+    const double turn_dir = chooseWiderSideTurnDirection(*msg);
+    const double fallback_angular_z = turn_dir * pivot_turn_speed_;
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(),
+      *this->get_clock(),
+      1000,
+      "Gap search failed -> rotating toward wider side (angular.z: %.2f rad/s).",
+      fallback_angular_z);
+    publishCmdVel(0.0, fallback_angular_z);
     return;
   }
 
   const double safe_target_angle = applySafetyBubbleAvoidance(forward_points, target_angle);
+
+  if (isFrontBlocked(forward_points)) {
+    const double turn_dir =
+      (std::abs(safe_target_angle) >= 0.08)
+      ? ((safe_target_angle > 0.0) ? 1.0 : -1.0)
+      : chooseWiderSideTurnDirection(*msg);
+    const double pivot_angular_z = turn_dir * pivot_turn_speed_;
+    RCLCPP_INFO_THROTTLE(
+      this->get_logger(),
+      *this->get_clock(),
+      1000,
+      "Front blocked within %.2f m -> Pivot Turn (angular.z: %.2f rad/s).",
+      front_block_distance_,
+      pivot_angular_z);
+    publishCmdVel(0.0, pivot_angular_z);
+    return;
+  }
 
   const double angular_z = std::clamp(
     angular_kp_ * safe_target_angle,
