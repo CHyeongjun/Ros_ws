@@ -73,7 +73,7 @@ private:
   double angular_kp_{1.5};
   double max_angular_speed_{1.2};
   int finish_confirm_scans_{3};
-  double finish_cross_duration_sec_{1.5};
+  double finish_cross_duration_sec_{1.0};
 };
 
 }  // namespace cone_drive

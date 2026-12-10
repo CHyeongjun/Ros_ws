@@ -32,9 +32,10 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
   linear_speed_ = this->declare_parameter<double>("linear_speed", 0.12);
   angular_kp_ = this->declare_parameter<double>("angular_kp", 1.5);
   max_angular_speed_ = this->declare_parameter<double>("max_angular_speed", 1.2);
-  finish_confirm_scans_ = this->declare_parameter<int>("finish_confirm_scans", 3);
+  finish_confirm_scans_ =
+    this->declare_parameter<int>("finish_confirm_scans", finish_confirm_scans_);
   finish_cross_duration_sec_ =
-    this->declare_parameter<double>("finish_cross_duration_sec", 1.5);
+    this->declare_parameter<double>("finish_cross_duration_sec", finish_cross_duration_sec_);
 
   scan_sub_ = this->create_subscription<sensor_msgs::msg::LaserScan>(
     "/scan",
