@@ -141,11 +141,11 @@ private:
   double min_gap_angle_{0.35};
   double front_stop_dist_{0.24};
   double front_stop_half_angle_{0.52};
-  double pivot_turn_speed_{0.95};
-  double base_linear_speed_{0.16};
+  double pivot_turn_speed_{0.80};
+  double base_linear_speed_{0.13};
   double min_linear_scale_{0.40};
   double angular_kp_{2.2};
-  double max_angular_speed_{1.50};
+  double max_angular_speed_{1.20};
   int finish_empty_ticks_{4};
   double finish_cross_duration_sec_{0.20};
 };
