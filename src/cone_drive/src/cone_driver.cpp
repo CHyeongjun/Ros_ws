@@ -344,13 +344,14 @@ double ConeDriver::chooseWiderSideDirection(const sensor_msgs::msg::LaserScan & 
   int left_count = 0, right_count = 0;
   const double min_range = std::max(static_cast<double>(scan.range_min), 0.01);
   const double max_range = static_cast<double>(scan.range_max);
+  constexpr double kWideTurnSearchAngle = 2.62;  // 150 deg for V-turn exits
 
   for (std::size_t i = 0; i < scan.ranges.size(); ++i) {
     const double angle = normalizeAngle(
       static_cast<double>(scan.angle_min) +
       static_cast<double>(i) * static_cast<double>(scan.angle_increment));
     const double eff_range = effectiveBeamRange(scan.ranges[i], min_range, max_range);
-    if (eff_range < 0.0 || std::abs(angle) > fov_half_angle_ || std::abs(angle) < 1e-4) {
+    if (eff_range < 0.0 || std::abs(angle) > kWideTurnSearchAngle || std::abs(angle) < 0.35) {
       continue;
     }
     if (angle > 0.0) {
@@ -401,11 +402,8 @@ void ConeDriver::executePivotTurn(
   double safe_angle,
   const sensor_msgs::msg::LaserScan & scan)
 {
-  const double direction =
-    (std::abs(safe_angle) >= 0.08)
-    ? ((safe_angle > 0.0) ? 1.0 : -1.0)
-    : chooseWiderSideDirection(scan);
-  const double angular_z = direction * pivot_turn_speed_;
+  (void)safe_angle;
+  const double angular_z = chooseWiderSideDirection(scan) * pivot_turn_speed_;
 
   RCLCPP_INFO_THROTTLE(
     get_logger(), *get_clock(), 1000,
