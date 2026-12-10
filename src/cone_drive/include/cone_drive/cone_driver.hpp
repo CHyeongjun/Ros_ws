@@ -6,6 +6,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
 
 namespace cone_drive
@@ -37,7 +38,10 @@ private:
   void setupRosInterfaces();
 
   void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan_msg);
+  void odomCallback(const nav_msgs::msg::Odometry::SharedPtr odom_msg);
   void watchdogCallback();
+
+  void computeFovBounds(double & min_fov, double & max_fov) const;
 
   std::vector<ScanPoint> extractForwardPoints(
     const sensor_msgs::msg::LaserScan & scan) const;
@@ -103,12 +107,16 @@ private:
   void publishStop();
 
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_vel_pub_;
   rclcpp::TimerBase::SharedPtr watchdog_timer_;
 
   rclcpp::Time last_scan_time_;
   bool scan_received_{false};
   bool timed_out_{false};
+  bool odom_received_{false};
+  double initial_yaw_{0.0};
+  double relative_yaw_{0.0};
 
   bool has_seen_cones_{false};
   bool crossing_finish_{false};
@@ -120,6 +128,7 @@ private:
   double max_detect_range_{0.50};
   double finish_detect_range_{0.50};
   double fov_half_angle_{1.75};
+  double max_fov_boost_{0.75};
   double safety_radius_{0.155};
   double cluster_distance_threshold_{0.12};
   double max_cone_diameter_{0.25};
