@@ -1,0 +1,18 @@
+# ROS 2 colcon workspace build artifacts
+build/
+install/
+log/
+
+# C/C++ build artifacts
+*.o
+*.so
+*.a
+*.d
+
+# Editor & OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
