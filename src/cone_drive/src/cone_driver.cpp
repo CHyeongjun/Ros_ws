@@ -14,33 +14,40 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
   last_scan_time_(this->now()),
   finish_cross_start_time_(this->now())
 {
-  scan_timeout_sec_ = this->declare_parameter<double>("scan_timeout_sec", scan_timeout_sec_);
-  max_detect_range_ = this->declare_parameter<double>("max_detect_range", max_detect_range_);
+  scan_timeout_sec_ =
+    this->declare_parameter<double>("scan_timeout_sec", scan_timeout_sec_);
+  max_detect_range_ =
+    this->declare_parameter<double>("max_detect_range", max_detect_range_);
   finish_detect_range_ =
     this->declare_parameter<double>("finish_detect_range", finish_detect_range_);
-  const double forward_fov_half_deg =
-    this->declare_parameter<double>("forward_fov_half_deg", 75.0);
-  forward_fov_half_rad_ = forward_fov_half_deg * M_PI / 180.0;
-  safety_radius_ = this->declare_parameter<double>("safety_radius", safety_radius_);
+  fov_half_angle_ =
+    this->declare_parameter<double>("fov_half_angle", fov_half_angle_);
+  safety_radius_ =
+    this->declare_parameter<double>("safety_radius", safety_radius_);
   cluster_distance_threshold_ =
     this->declare_parameter<double>("cluster_distance_threshold", cluster_distance_threshold_);
   max_cone_diameter_ =
     this->declare_parameter<double>("max_cone_diameter", max_cone_diameter_);
-  min_gap_width_ = this->declare_parameter<double>("min_gap_width", min_gap_width_);
-  const double min_gap_angle_deg =
-    this->declare_parameter<double>("min_gap_angle_deg", 20.0);
-  min_gap_angle_rad_ = min_gap_angle_deg * M_PI / 180.0;
-  front_block_distance_ =
-    this->declare_parameter<double>("front_block_distance", front_block_distance_);
-  const double front_block_half_angle_deg =
-    this->declare_parameter<double>("front_block_half_angle_deg", 30.0);
-  front_block_half_angle_rad_ = front_block_half_angle_deg * M_PI / 180.0;
-  pivot_turn_speed_ = this->declare_parameter<double>("pivot_turn_speed", pivot_turn_speed_);
-  linear_speed_ = this->declare_parameter<double>("linear_speed", linear_speed_);
-  angular_kp_ = this->declare_parameter<double>("angular_kp", angular_kp_);
-  max_angular_speed_ = this->declare_parameter<double>("max_angular_speed", max_angular_speed_);
-  finish_confirm_scans_ =
-    this->declare_parameter<int>("finish_confirm_scans", finish_confirm_scans_);
+  min_gap_width_ =
+    this->declare_parameter<double>("min_gap_width", min_gap_width_);
+  min_gap_angle_ =
+    this->declare_parameter<double>("min_gap_angle", min_gap_angle_);
+  front_stop_dist_ =
+    this->declare_parameter<double>("front_stop_dist", front_stop_dist_);
+  front_stop_half_angle_ =
+    this->declare_parameter<double>("front_stop_half_angle", front_stop_half_angle_);
+  pivot_turn_speed_ =
+    this->declare_parameter<double>("pivot_turn_speed", pivot_turn_speed_);
+  base_linear_speed_ =
+    this->declare_parameter<double>("base_linear_speed", base_linear_speed_);
+  min_linear_scale_ =
+    this->declare_parameter<double>("min_linear_scale", min_linear_scale_);
+  angular_kp_ =
+    this->declare_parameter<double>("angular_kp", angular_kp_);
+  max_angular_speed_ =
+    this->declare_parameter<double>("max_angular_speed", max_angular_speed_);
+  finish_empty_ticks_ =
+    this->declare_parameter<int>("finish_empty_ticks", finish_empty_ticks_);
   finish_cross_duration_sec_ =
     this->declare_parameter<double>("finish_cross_duration_sec", finish_cross_duration_sec_);
 
@@ -57,13 +64,16 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
 
   RCLCPP_INFO(
     this->get_logger(),
-    "ConeDriver initialized (timeout: %.2f s, range: %.2f m, half_fov: %.1f deg, "
-    "safety_radius: %.3f m, front_block: %.2f m)",
-    scan_timeout_sec_,
+    "ConeDriver initialized (range: %.2f m, min_gap: %.2f m, fov: %.2f rad, "
+    "safety: %.3f m, front_stop: %.2f m, speed: %.2f m/s, kp: %.2f, finish_ticks: %d)",
     max_detect_range_,
-    forward_fov_half_deg,
+    min_gap_width_,
+    fov_half_angle_,
     safety_radius_,
-    front_block_distance_);
+    front_stop_dist_,
+    base_linear_speed_,
+    angular_kp_,
+    finish_empty_ticks_);
 }
 
 double ConeDriver::normalizeAngle(double angle)
@@ -96,7 +106,7 @@ std::vector<ScanPoint> ConeDriver::extractForwardPoints(
       static_cast<double>(i) * static_cast<double>(scan.angle_increment);
     const double angle = normalizeAngle(raw_angle);
 
-    if (std::abs(angle) <= forward_fov_half_rad_) {
+    if (std::abs(angle) <= fov_half_angle_) {
       points.push_back(ScanPoint{angle, range});
     }
   }
@@ -207,7 +217,6 @@ bool ConeDriver::findConePairMidpoint(
   const double mid_angle = std::atan2(mid_y, mid_x);
   const double mid_range = std::hypot(mid_x, mid_y);
 
-  // Reject the pair if any raw scan point directly blocks the midpoint corridor.
   for (const auto & pt : points) {
     if (std::abs(pt.angle - mid_angle) < 0.14 && pt.range < mid_range + 0.05) {
       return false;
@@ -223,9 +232,9 @@ std::vector<ScanPoint> ConeDriver::addVirtualBoundaryPoints(
 {
   std::vector<ScanPoint> augmented;
   augmented.reserve(points.size() + 2);
-  augmented.push_back(ScanPoint{-forward_fov_half_rad_, max_detect_range_});
+  augmented.push_back(ScanPoint{-fov_half_angle_, max_detect_range_});
   augmented.insert(augmented.end(), points.begin(), points.end());
-  augmented.push_back(ScanPoint{forward_fov_half_rad_, max_detect_range_});
+  augmented.push_back(ScanPoint{fov_half_angle_, max_detect_range_});
   return augmented;
 }
 
@@ -249,7 +258,7 @@ bool ConeDriver::findLargestGapCenter(
       const ScanPoint & p1 = pts[i];
       const ScanPoint & p2 = pts[i + 1];
       const double gap_angle = p2.angle - p1.angle;
-      if (gap_angle < min_gap_angle_rad_) {
+      if (gap_angle < min_gap_angle_) {
         continue;
       }
 
@@ -262,8 +271,6 @@ bool ConeDriver::findLargestGapCenter(
         continue;
       }
 
-      // Weight gaps by cos(mid_angle) to favor the forward corridor over
-      // side gaps between consecutive cones on the same wall.
       const double mid_angle = 0.5 * (p1.angle + p2.angle);
       const double forward_weight = std::max(0.1, std::cos(mid_angle));
       const double score = gap_angle * forward_weight;
@@ -283,14 +290,10 @@ bool ConeDriver::findLargestGapCenter(
     return true;
   };
 
-  // Priority 1: Prefer the largest passable gap between actual detected cones
-  // so wide-spaced cones are not overridden by outer virtual boundary gaps.
   if (searchPassableGap(points, target_angle)) {
     return true;
   }
 
-  // Priority 2: Fallback to FOV virtual boundaries (e.g., 90-deg sharp corner
-  // where only one side/wall of cones is visible).
   const std::vector<ScanPoint> augmented = addVirtualBoundaryPoints(points);
   return searchPassableGap(augmented, target_angle);
 }
@@ -313,23 +316,21 @@ double ConeDriver::applySafetyBubbleAvoidance(
     const double diff = target_angle - pt.angle;
     if (std::abs(diff) < bubble_half_angle) {
       if (diff >= 0.0) {
-        // Obstacle is on the right (inner-corner) side of target_angle -> push left.
         push_left = std::max(push_left, bubble_half_angle - diff);
       } else {
-        // Obstacle is on the left (inner-corner) side of target_angle -> push right.
         push_right = std::max(push_right, bubble_half_angle + diff);
       }
     }
   }
 
   const double corrected = target_angle + push_left - push_right;
-  return std::clamp(corrected, -forward_fov_half_rad_, forward_fov_half_rad_);
+  return std::clamp(corrected, -fov_half_angle_, fov_half_angle_);
 }
 
 bool ConeDriver::isFrontBlocked(const std::vector<ScanPoint> & points) const
 {
   for (const auto & pt : points) {
-    if (std::abs(pt.angle) <= front_block_half_angle_rad_ && pt.range <= front_block_distance_) {
+    if (std::abs(pt.angle) <= front_stop_half_angle_ && pt.range <= front_stop_dist_) {
       return true;
     }
   }
@@ -353,7 +354,7 @@ double ConeDriver::chooseWiderSideTurnDirection(
       static_cast<double>(i) * static_cast<double>(scan.angle_increment);
     const double angle = normalizeAngle(raw_angle);
 
-    if (std::abs(angle) > forward_fov_half_rad_ || std::abs(angle) < 1e-4) {
+    if (std::abs(angle) > fov_half_angle_ || std::abs(angle) < 1e-4) {
       continue;
     }
 
@@ -408,30 +409,29 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
 
   if (!has_near_cone) {
     if (has_seen_cones_) {
-      // If an obstacle/wall is close in front after leaving the cones, stop immediately.
       if (isFrontBlocked(forward_points)) {
         finished_ = true;
         RCLCPP_INFO(
           this->get_logger(),
           "Obstacle detected within %.2f m after finish line. Stopping robot.",
-          front_block_distance_);
+          front_stop_dist_);
         publishStop();
         return;
       }
 
-      ++no_cone_count_;
+      ++empty_cone_ticks_;
       if (!crossing_finish_) {
-        if (no_cone_count_ >= finish_confirm_scans_) {
+        if (empty_cone_ticks_ >= finish_empty_ticks_) {
           crossing_finish_ = true;
           finish_cross_start_time_ = this->now();
           RCLCPP_INFO(
             this->get_logger(),
-            "No cones within %.2f m for %d scans. Driving straight for %.2f s to cross finish line.",
+            "No cones within %.2f m for %d ticks. Driving straight for %.2f s to cross finish line.",
             finish_detect_range_,
-            no_cone_count_,
+            empty_cone_ticks_,
             finish_cross_duration_sec_);
         }
-        publishCmdVel(linear_speed_, 0.0);
+        publishCmdVel(base_linear_speed_, 0.0);
         return;
       }
 
@@ -444,7 +444,7 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
           cross_elapsed);
         publishStop();
       } else {
-        publishCmdVel(linear_speed_, 0.0);
+        publishCmdVel(base_linear_speed_, 0.0);
       }
       return;
     }
@@ -461,7 +461,7 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
     }
   } else {
     has_seen_cones_ = true;
-    no_cone_count_ = 0;
+    empty_cone_ticks_ = 0;
     crossing_finish_ = false;
   }
 
@@ -497,7 +497,7 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
       *this->get_clock(),
       1000,
       "Front blocked within %.2f m -> Pivot Turn (angular.z: %.2f rad/s).",
-      front_block_distance_,
+      front_stop_dist_,
       pivot_angular_z);
     publishCmdVel(0.0, pivot_angular_z);
     return;
@@ -507,7 +507,8 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
     angular_kp_ * safe_target_angle,
     -max_angular_speed_,
     max_angular_speed_);
-  const double linear_x = linear_speed_ * std::max(0.4, std::cos(safe_target_angle));
+  const double linear_x =
+    base_linear_speed_ * std::max(min_linear_scale_, std::cos(safe_target_angle));
 
   publishCmdVel(linear_x, angular_z);
 }

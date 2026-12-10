@@ -72,27 +72,28 @@ private:
   bool has_seen_cones_{false};
   bool crossing_finish_{false};
   bool finished_{false};
-  int no_cone_count_{0};
+  int empty_cone_ticks_{0};
   rclcpp::Time finish_cross_start_time_;
 
-  // Parameters
-  double scan_timeout_sec_{0.5};
-  double max_detect_range_{1.10};
-  double finish_detect_range_{0.75};
-  double forward_fov_half_rad_{1.3089969389957472};  // 75 deg
+  // ROS 2 configurable driving parameters
+  double scan_timeout_sec_{0.50};
+  double max_detect_range_{0.50};
+  double finish_detect_range_{0.50};
+  double fov_half_angle_{1.75};
   double safety_radius_{0.155};
   double cluster_distance_threshold_{0.12};
   double max_cone_diameter_{0.25};
-  double min_gap_width_{0.20};
-  double min_gap_angle_rad_{0.3490658503988659};  // 20 deg
-  double front_block_distance_{0.24};
-  double front_block_half_angle_rad_{0.5235987755982988};  // 30 deg
-  double pivot_turn_speed_{0.8};
-  double linear_speed_{0.12};
-  double angular_kp_{1.5};
-  double max_angular_speed_{1.2};
-  int finish_confirm_scans_{2};
-  double finish_cross_duration_sec_{0.4};
+  double min_gap_width_{0.24};
+  double min_gap_angle_{0.35};
+  double front_stop_dist_{0.24};
+  double front_stop_half_angle_{0.52};
+  double pivot_turn_speed_{0.80};
+  double base_linear_speed_{0.13};
+  double min_linear_scale_{0.40};
+  double angular_kp_{2.2};
+  double max_angular_speed_{1.20};
+  int finish_empty_ticks_{20};
+  double finish_cross_duration_sec_{0.40};
 };
 
 }  // namespace cone_drive
