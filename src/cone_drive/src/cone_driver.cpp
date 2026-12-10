@@ -427,7 +427,7 @@ bool ConeDriver::updateFinishState(
       return true;
     }
     if (forward_points.empty()) {
-      publishStop();
+      publishCmdVel(base_linear_speed_, 0.0);
       return true;
     }
     return false;
@@ -484,6 +484,9 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan_
 
 void ConeDriver::watchdogCallback()
 {
+  if (!scan_received_) {
+    return;
+  }
   const double elapsed = (this->now() - last_scan_time_).seconds();
   if (elapsed > scan_timeout_sec_) {
     if (!timed_out_) {
