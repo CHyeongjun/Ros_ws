@@ -60,17 +60,20 @@ private:
   bool findConePairMidpoint(
     const std::vector<ConeCluster> & clusters,
     const std::vector<ScanPoint> & points,
-    double & target_angle) const;
+    double & target_angle,
+    double & pair_angle) const;
 
   std::vector<ScanPoint> addVirtualBoundaryPoints(
     const std::vector<ScanPoint> & points) const;
   double computeGapScore(const ScanPoint & first, const ScanPoint & second) const;
   bool searchBestGapCenter(
     const std::vector<ScanPoint> & points,
-    double & target_angle) const;
+    double & target_angle,
+    double & best_gap_angle) const;
   bool findLargestGapCenter(
     const std::vector<ScanPoint> & points,
-    double & target_angle) const;
+    double & target_angle,
+    double & gap_angle) const;
 
   double applySafetyBubbleAvoidance(
     const std::vector<ScanPoint> & points,

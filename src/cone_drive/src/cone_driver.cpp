@@ -206,7 +206,8 @@ bool ConeDriver::isMidpointBlocked(
 bool ConeDriver::findConePairMidpoint(
   const std::vector<ConeCluster> & clusters,
   const std::vector<ScanPoint> & points,
-  double & target_angle) const
+  double & target_angle,
+  double & pair_angle) const
 {
   const ConeCluster * nearest_left = nullptr;
   const ConeCluster * nearest_right = nullptr;
@@ -230,6 +231,7 @@ bool ConeDriver::findConePairMidpoint(
   }
 
   target_angle = mid_angle;
+  pair_angle = nearest_left->angle - nearest_right->angle;
   return true;
 }
 
@@ -263,7 +265,8 @@ double ConeDriver::computeGapScore(const ScanPoint & first, const ScanPoint & se
 
 bool ConeDriver::searchBestGapCenter(
   const std::vector<ScanPoint> & points,
-  double & target_angle) const
+  double & target_angle,
+  double & best_gap_angle) const
 {
   double best_score = -1.0;
   std::size_t best_idx = 0;
@@ -281,21 +284,23 @@ bool ConeDriver::searchBestGapCenter(
   if (!found) {
     return false;
   }
+  best_gap_angle = points[best_idx + 1].angle - points[best_idx].angle;
   target_angle = 0.5 * (points[best_idx].angle + points[best_idx + 1].angle);
   return true;
 }
 
 bool ConeDriver::findLargestGapCenter(
   const std::vector<ScanPoint> & points,
-  double & target_angle) const
+  double & target_angle,
+  double & gap_angle) const
 {
   if (points.empty()) {
     return false;
   }
-  if (searchBestGapCenter(points, target_angle)) {
+  if (searchBestGapCenter(points, target_angle, gap_angle)) {
     return true;
   }
-  return searchBestGapCenter(addVirtualBoundaryPoints(points), target_angle);
+  return searchBestGapCenter(addVirtualBoundaryPoints(points), target_angle, gap_angle);
 }
 
 double ConeDriver::applySafetyBubbleAvoidance(
@@ -444,16 +449,22 @@ void ConeDriver::steerFromScan(
   const std::vector<ScanPoint> & forward_points,
   const sensor_msgs::msg::LaserScan & scan)
 {
-  double target_angle = 0.0;
-  const bool found =
-    findConePairMidpoint(clusters, forward_points, target_angle) ||
-    findLargestGapCenter(forward_points, target_angle);
-  if (!found) {
+  double pair_target = 0.0, pair_angle = 0.0;
+  double gap_target = 0.0, gap_angle = 0.0;
+  const bool has_pair =
+    findConePairMidpoint(clusters, forward_points, pair_target, pair_angle);
+  const bool has_gap = findLargestGapCenter(forward_points, gap_target, gap_angle);
+
+  if (!has_pair && !has_gap) {
     publishCmdVel(0.0, chooseWiderSideDirection(scan) * pivot_turn_speed_);
     return;
   }
 
+  // Reject a narrow front outer-wall cone pair when a much wider S-curve exit exists.
+  const bool use_pair = has_pair && (!has_gap || pair_angle >= 0.75 * gap_angle);
+  const double target_angle = use_pair ? pair_target : gap_target;
   const double safe_angle = applySafetyBubbleAvoidance(forward_points, target_angle);
+
   if (isFrontBlocked(forward_points)) {
     executePivotTurn(safe_angle, scan);
   } else {
