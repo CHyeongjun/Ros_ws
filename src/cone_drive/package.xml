@@ -4,8 +4,8 @@
   <name>cone_drive</name>
   <version>0.2.0</version>
   <description>Autonomous cone-course driving node for TurtleBot3 Burger (LDS-01) on ROS 2 Jazzy.</description>
-  <maintainer email="154414412+CHyeongjun@users.noreply.github.com">H_jun</maintainer>
-  <author email="154414412+CHyeongjun@users.noreply.github.com">H_jun</author>
+  <maintainer email="hjun502@naver.com">H_jun</maintainer>
+  <author email="hjun502@naver.com">H_jun</author>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
