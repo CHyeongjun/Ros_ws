@@ -60,8 +60,8 @@ private:
   rclcpp::Time finish_cross_start_time_;
 
   // Parameters
-  double scan_timeout_sec_{0.6};
-  double max_detect_range_{1.25};
+  double scan_timeout_sec_{0.5};
+  double max_detect_range_{0.75};
   double forward_fov_half_rad_{1.5707963267948966};  // 90 deg
   double safety_radius_{0.155};
   double min_gap_width_{0.20};

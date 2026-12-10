@@ -124,42 +124,56 @@ bool ConeDriver::findLargestGapCenter(
     return false;
   }
 
+  auto searchPassableGap = [this](
+    const std::vector<ScanPoint> & pts,
+    double & out_angle) -> bool
+  {
+    double max_gap = -1.0;
+    std::size_t best_idx = 0;
+    bool found = false;
+
+    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+      const ScanPoint & p1 = pts[i];
+      const ScanPoint & p2 = pts[i + 1];
+      const double gap_angle = p2.angle - p1.angle;
+      if (gap_angle < min_gap_angle_rad_) {
+        continue;
+      }
+
+      const double x1 = p1.range * std::cos(p1.angle);
+      const double y1 = p1.range * std::sin(p1.angle);
+      const double x2 = p2.range * std::cos(p2.angle);
+      const double y2 = p2.range * std::sin(p2.angle);
+      const double chord_width = std::hypot(x2 - x1, y2 - y1);
+      if (chord_width < min_gap_width_) {
+        continue;
+      }
+
+      if (gap_angle > max_gap) {
+        max_gap = gap_angle;
+        best_idx = i;
+        found = true;
+      }
+    }
+
+    if (!found) {
+      return false;
+    }
+
+    out_angle = 0.5 * (pts[best_idx].angle + pts[best_idx + 1].angle);
+    return true;
+  };
+
+  // Priority 1: Prefer the largest passable gap between actual detected cones
+  // so wide-spaced cones are not overridden by outer virtual boundary gaps.
+  if (searchPassableGap(points, target_angle)) {
+    return true;
+  }
+
+  // Priority 2: Fallback to FOV virtual boundaries (e.g., 90-deg sharp corner
+  // where only one side/wall of cones is visible).
   const std::vector<ScanPoint> augmented = addVirtualBoundaryPoints(points);
-
-  double max_gap = -1.0;
-  std::size_t best_idx = 0;
-  bool found = false;
-
-  for (std::size_t i = 0; i + 1 < augmented.size(); ++i) {
-    const ScanPoint & p1 = augmented[i];
-    const ScanPoint & p2 = augmented[i + 1];
-    const double gap_angle = p2.angle - p1.angle;
-    if (gap_angle < min_gap_angle_rad_) {
-      continue;
-    }
-
-    const double x1 = p1.range * std::cos(p1.angle);
-    const double y1 = p1.range * std::sin(p1.angle);
-    const double x2 = p2.range * std::cos(p2.angle);
-    const double y2 = p2.range * std::sin(p2.angle);
-    const double chord_width = std::hypot(x2 - x1, y2 - y1);
-    if (chord_width < min_gap_width_) {
-      continue;
-    }
-
-    if (gap_angle > max_gap) {
-      max_gap = gap_angle;
-      best_idx = i;
-      found = true;
-    }
-  }
-
-  if (!found) {
-    return false;
-  }
-
-  target_angle = 0.5 * (augmented[best_idx].angle + augmented[best_idx + 1].angle);
-  return true;
+  return searchPassableGap(augmented, target_angle);
 }
 
 double ConeDriver::applySafetyBubbleAvoidance(
