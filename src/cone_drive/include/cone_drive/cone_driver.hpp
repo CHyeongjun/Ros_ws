@@ -63,7 +63,7 @@ private:
   double scan_timeout_sec_{0.5};
   double max_detect_range_{1.10};
   double finish_detect_range_{0.75};
-  double forward_fov_half_rad_{1.5707963267948966};  // 90 deg
+  double forward_fov_half_rad_{1.3089969389957472};  // 75 deg
   double safety_radius_{0.155};
   double min_gap_width_{0.20};
   double min_gap_angle_rad_{0.3490658503988659};  // 20 deg

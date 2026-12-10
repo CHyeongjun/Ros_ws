@@ -19,7 +19,7 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
   finish_detect_range_ =
     this->declare_parameter<double>("finish_detect_range", finish_detect_range_);
   const double forward_fov_half_deg =
-    this->declare_parameter<double>("forward_fov_half_deg", 90.0);
+    this->declare_parameter<double>("forward_fov_half_deg", 75.0);
   forward_fov_half_rad_ = forward_fov_half_deg * M_PI / 180.0;
   safety_radius_ = this->declare_parameter<double>("safety_radius", safety_radius_);
   min_gap_width_ = this->declare_parameter<double>("min_gap_width", min_gap_width_);
@@ -130,7 +130,7 @@ bool ConeDriver::findLargestGapCenter(
     const std::vector<ScanPoint> & pts,
     double & out_angle) -> bool
   {
-    double max_gap = -1.0;
+    double best_score = -1.0;
     std::size_t best_idx = 0;
     bool found = false;
 
@@ -151,8 +151,14 @@ bool ConeDriver::findLargestGapCenter(
         continue;
       }
 
-      if (gap_angle > max_gap) {
-        max_gap = gap_angle;
+      // Weight gaps by cos(mid_angle) to favor the forward corridor over
+      // side gaps between consecutive cones on the same wall.
+      const double mid_angle = 0.5 * (p1.angle + p2.angle);
+      const double forward_weight = std::max(0.1, std::cos(mid_angle));
+      const double score = gap_angle * forward_weight;
+
+      if (score > best_score) {
+        best_score = score;
         best_idx = i;
         found = true;
       }
