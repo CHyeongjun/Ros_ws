@@ -16,6 +16,8 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
 {
   scan_timeout_sec_ = this->declare_parameter<double>("scan_timeout_sec", scan_timeout_sec_);
   max_detect_range_ = this->declare_parameter<double>("max_detect_range", max_detect_range_);
+  finish_detect_range_ =
+    this->declare_parameter<double>("finish_detect_range", finish_detect_range_);
   const double forward_fov_half_deg =
     this->declare_parameter<double>("forward_fov_half_deg", 90.0);
   forward_fov_half_rad_ = forward_fov_half_deg * M_PI / 180.0;
@@ -279,7 +281,14 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
 
   const std::vector<ScanPoint> forward_points = extractForwardPoints(*msg);
 
-  if (forward_points.empty()) {
+  const bool has_near_cone = std::any_of(
+    forward_points.begin(),
+    forward_points.end(),
+    [this](const ScanPoint & pt) {
+      return pt.range <= finish_detect_range_;
+    });
+
+  if (!has_near_cone) {
     if (has_seen_cones_) {
       ++no_cone_count_;
       if (!crossing_finish_) {
@@ -288,11 +297,11 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
           finish_cross_start_time_ = this->now();
           RCLCPP_INFO(
             this->get_logger(),
-            "Cones disappeared for %d scans. Driving straight for %.2f s to cross finish line.",
+            "No cones within %.2f m for %d scans. Driving straight for %.2f s to cross finish line.",
+            finish_detect_range_,
             no_cone_count_,
             finish_cross_duration_sec_);
         }
-        // Keep moving straight slowly while confirming/crossing the finish line.
         publishCmdVel(linear_speed_, 0.0);
         return;
       }
@@ -309,7 +318,9 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
         publishCmdVel(linear_speed_, 0.0);
       }
       return;
-    } else {
+    }
+
+    if (forward_points.empty()) {
       RCLCPP_INFO_THROTTLE(
         this->get_logger(),
         *this->get_clock(),
@@ -319,11 +330,11 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
       publishStop();
       return;
     }
+  } else {
+    has_seen_cones_ = true;
+    no_cone_count_ = 0;
+    crossing_finish_ = false;
   }
-
-  has_seen_cones_ = true;
-  no_cone_count_ = 0;
-  crossing_finish_ = false;
 
   double target_angle = 0.0;
   if (!findLargestGapCenter(forward_points, target_angle)) {

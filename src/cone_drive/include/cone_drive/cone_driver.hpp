@@ -61,7 +61,8 @@ private:
 
   // Parameters
   double scan_timeout_sec_{0.5};
-  double max_detect_range_{0.75};
+  double max_detect_range_{1.10};
+  double finish_detect_range_{0.75};
   double forward_fov_half_rad_{1.5707963267948966};  // 90 deg
   double safety_radius_{0.155};
   double min_gap_width_{0.20};
@@ -72,8 +73,8 @@ private:
   double linear_speed_{0.12};
   double angular_kp_{1.5};
   double max_angular_speed_{1.2};
-  int finish_confirm_scans_{3};
-  double finish_cross_duration_sec_{1.2};
+  int finish_confirm_scans_{2};
+  double finish_cross_duration_sec_{0.4};
 };
 
 }  // namespace cone_drive
