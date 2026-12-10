@@ -22,6 +22,10 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
     this->declare_parameter<double>("forward_fov_half_deg", 75.0);
   forward_fov_half_rad_ = forward_fov_half_deg * M_PI / 180.0;
   safety_radius_ = this->declare_parameter<double>("safety_radius", safety_radius_);
+  cluster_distance_threshold_ =
+    this->declare_parameter<double>("cluster_distance_threshold", cluster_distance_threshold_);
+  max_cone_diameter_ =
+    this->declare_parameter<double>("max_cone_diameter", max_cone_diameter_);
   min_gap_width_ = this->declare_parameter<double>("min_gap_width", min_gap_width_);
   const double min_gap_angle_deg =
     this->declare_parameter<double>("min_gap_angle_deg", 20.0);
@@ -105,6 +109,113 @@ std::vector<ScanPoint> ConeDriver::extractForwardPoints(
     });
 
   return points;
+}
+
+std::vector<ConeCluster> ConeDriver::extractConeClusters(
+  const std::vector<ScanPoint> & points) const
+{
+  std::vector<ConeCluster> clusters;
+  if (points.empty()) {
+    return clusters;
+  }
+
+  auto toXY = [](const ScanPoint & pt) {
+      return std::pair<double, double>{
+        pt.range * std::cos(pt.angle),
+        pt.range * std::sin(pt.angle)};
+    };
+
+  auto [prev_x, prev_y] = toXY(points.front());
+  double first_x = prev_x;
+  double first_y = prev_y;
+  double sum_x = prev_x;
+  double sum_y = prev_y;
+  std::size_t count = 1;
+
+  auto flushCluster = [&]() {
+      const double cx = sum_x / static_cast<double>(count);
+      const double cy = sum_y / static_cast<double>(count);
+      const double width = std::hypot(prev_x - first_x, prev_y - first_y);
+      clusters.push_back(
+        ConeCluster{
+          cx,
+          cy,
+          std::atan2(cy, cx),
+          std::hypot(cx, cy),
+          width,
+          count});
+    };
+
+  for (std::size_t i = 1; i < points.size(); ++i) {
+    const auto [x, y] = toXY(points[i]);
+    if (std::hypot(x - prev_x, y - prev_y) <= cluster_distance_threshold_) {
+      sum_x += x;
+      sum_y += y;
+      ++count;
+    } else {
+      flushCluster();
+      first_x = x;
+      first_y = y;
+      sum_x = x;
+      sum_y = y;
+      count = 1;
+    }
+    prev_x = x;
+    prev_y = y;
+  }
+  flushCluster();
+
+  return clusters;
+}
+
+bool ConeDriver::findConePairMidpoint(
+  const std::vector<ConeCluster> & clusters,
+  const std::vector<ScanPoint> & points,
+  double & target_angle) const
+{
+  const ConeCluster * nearest_left = nullptr;
+  const ConeCluster * nearest_right = nullptr;
+
+  for (const auto & c : clusters) {
+    if (c.x <= 0.02 || c.width > max_cone_diameter_) {
+      continue;
+    }
+    if (c.y > 0.0) {
+      if (nearest_left == nullptr || c.range < nearest_left->range) {
+        nearest_left = &c;
+      }
+    } else if (c.y < 0.0) {
+      if (nearest_right == nullptr || c.range < nearest_right->range) {
+        nearest_right = &c;
+      }
+    }
+  }
+
+  if (nearest_left == nullptr || nearest_right == nullptr) {
+    return false;
+  }
+
+  const double pair_width = std::hypot(
+    nearest_left->x - nearest_right->x,
+    nearest_left->y - nearest_right->y);
+  if (pair_width < min_gap_width_) {
+    return false;
+  }
+
+  const double mid_x = 0.5 * (nearest_left->x + nearest_right->x);
+  const double mid_y = 0.5 * (nearest_left->y + nearest_right->y);
+  const double mid_angle = std::atan2(mid_y, mid_x);
+  const double mid_range = std::hypot(mid_x, mid_y);
+
+  // Reject the pair if any raw scan point directly blocks the midpoint corridor.
+  for (const auto & pt : points) {
+    if (std::abs(pt.angle - mid_angle) < 0.14 && pt.range < mid_range + 0.05) {
+      return false;
+    }
+  }
+
+  target_angle = mid_angle;
+  return true;
 }
 
 std::vector<ScanPoint> ConeDriver::addVirtualBoundaryPoints(
@@ -342,8 +453,15 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
     crossing_finish_ = false;
   }
 
+  const std::vector<ConeCluster> cone_clusters = extractConeClusters(forward_points);
+
   double target_angle = 0.0;
-  if (!findLargestGapCenter(forward_points, target_angle)) {
+  bool target_found = findConePairMidpoint(cone_clusters, forward_points, target_angle);
+  if (!target_found) {
+    target_found = findLargestGapCenter(forward_points, target_angle);
+  }
+
+  if (!target_found) {
     const double turn_dir = chooseWiderSideTurnDirection(*msg);
     const double fallback_angular_z = turn_dir * pivot_turn_speed_;
     RCLCPP_WARN_THROTTLE(

@@ -17,6 +17,16 @@ struct ScanPoint
   double range;
 };
 
+struct ConeCluster
+{
+  double x;
+  double y;
+  double angle;
+  double range;
+  double width;
+  std::size_t point_count;
+};
+
 class ConeDriver : public rclcpp::Node
 {
 public:
@@ -28,6 +38,12 @@ private:
 
   std::vector<ScanPoint> extractForwardPoints(
     const sensor_msgs::msg::LaserScan & scan) const;
+  std::vector<ConeCluster> extractConeClusters(
+    const std::vector<ScanPoint> & points) const;
+  bool findConePairMidpoint(
+    const std::vector<ConeCluster> & clusters,
+    const std::vector<ScanPoint> & points,
+    double & target_angle) const;
   std::vector<ScanPoint> addVirtualBoundaryPoints(
     const std::vector<ScanPoint> & points) const;
   bool findLargestGapCenter(
@@ -65,6 +81,8 @@ private:
   double finish_detect_range_{0.75};
   double forward_fov_half_rad_{1.3089969389957472};  // 75 deg
   double safety_radius_{0.155};
+  double cluster_distance_threshold_{0.12};
+  double max_cone_diameter_{0.25};
   double min_gap_width_{0.20};
   double min_gap_angle_rad_{0.3490658503988659};  // 20 deg
   double front_block_distance_{0.24};
