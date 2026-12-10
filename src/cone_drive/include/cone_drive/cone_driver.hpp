@@ -33,29 +33,68 @@ public:
   explicit ConeDriver(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
 private:
-  void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg);
+  void declareParameters();
+  void setupRosInterfaces();
+
+  void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan_msg);
   void watchdogCallback();
 
   std::vector<ScanPoint> extractForwardPoints(
     const sensor_msgs::msg::LaserScan & scan) const;
+  ConeCluster buildCluster(
+    const std::vector<ScanPoint> & points,
+    std::size_t start_idx,
+    std::size_t end_idx) const;
   std::vector<ConeCluster> extractConeClusters(
     const std::vector<ScanPoint> & points) const;
+
+  bool hasNearCone(const std::vector<ConeCluster> & clusters) const;
+  void findNearestConePair(
+    const std::vector<ConeCluster> & clusters,
+    const ConeCluster *& nearest_left,
+    const ConeCluster *& nearest_right) const;
+  bool isMidpointBlocked(
+    const std::vector<ScanPoint> & points,
+    double mid_angle,
+    double mid_range) const;
   bool findConePairMidpoint(
     const std::vector<ConeCluster> & clusters,
     const std::vector<ScanPoint> & points,
     double & target_angle) const;
+
   std::vector<ScanPoint> addVirtualBoundaryPoints(
     const std::vector<ScanPoint> & points) const;
+  double computeGapScore(const ScanPoint & first, const ScanPoint & second) const;
+  bool searchBestGapCenter(
+    const std::vector<ScanPoint> & points,
+    double & target_angle) const;
   bool findLargestGapCenter(
     const std::vector<ScanPoint> & points,
     double & target_angle) const;
+
   double applySafetyBubbleAvoidance(
     const std::vector<ScanPoint> & points,
     double target_angle) const;
   bool isFrontBlocked(const std::vector<ScanPoint> & points) const;
-  double chooseWiderSideTurnDirection(
+  double chooseWiderSideDirection(
     const sensor_msgs::msg::LaserScan & scan) const;
+
+  bool updateFinishState(
+    const std::vector<ConeCluster> & clusters,
+    const std::vector<ScanPoint> & forward_points);
+  void handleFinishLineState(const std::vector<ScanPoint> & forward_points);
+  void steerFromScan(
+    const std::vector<ConeCluster> & clusters,
+    const std::vector<ScanPoint> & forward_points,
+    const sensor_msgs::msg::LaserScan & scan);
+  void executePivotTurn(
+    double safe_angle,
+    const sensor_msgs::msg::LaserScan & scan);
+  void executeDriveCommand(double safe_angle);
+
   static double normalizeAngle(double angle);
+  static std::pair<double, double> toCartesian(const ScanPoint & point);
+  static double effectiveBeamRange(float raw_range, double min_range, double max_range);
 
   void publishCmdVel(double linear_x, double angular_z);
   void publishStop();
@@ -68,14 +107,12 @@ private:
   bool scan_received_{false};
   bool timed_out_{false};
 
-  // Finish-line detection state
   bool has_seen_cones_{false};
   bool crossing_finish_{false};
   bool finished_{false};
   int empty_cone_ticks_{0};
   rclcpp::Time finish_cross_start_time_;
 
-  // ROS 2 configurable driving parameters
   double scan_timeout_sec_{0.50};
   double max_detect_range_{0.50};
   double finish_detect_range_{0.50};
