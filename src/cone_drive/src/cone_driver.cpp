@@ -18,6 +18,11 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
   const double forward_fov_half_deg =
     this->declare_parameter<double>("forward_fov_half_deg", 90.0);
   forward_fov_half_rad_ = forward_fov_half_deg * M_PI / 180.0;
+  safety_radius_ = this->declare_parameter<double>("safety_radius", 0.155);
+  min_gap_width_ = this->declare_parameter<double>("min_gap_width", 0.20);
+  const double min_gap_angle_deg =
+    this->declare_parameter<double>("min_gap_angle_deg", 20.0);
+  min_gap_angle_rad_ = min_gap_angle_deg * M_PI / 180.0;
   linear_speed_ = this->declare_parameter<double>("linear_speed", 0.12);
   angular_kp_ = this->declare_parameter<double>("angular_kp", 1.5);
   max_angular_speed_ = this->declare_parameter<double>("max_angular_speed", 1.2);
@@ -36,10 +41,11 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
 
   RCLCPP_INFO(
     this->get_logger(),
-    "ConeDriver initialized (timeout: %.2f s, range: %.2f m, half_fov: %.1f deg)",
+    "ConeDriver initialized (timeout: %.2f s, range: %.2f m, half_fov: %.1f deg, safety_radius: %.3f m)",
     scan_timeout_sec_,
     max_detect_range_,
-    forward_fov_half_deg);
+    forward_fov_half_deg,
+    safety_radius_);
 }
 
 double ConeDriver::normalizeAngle(double angle)
@@ -87,6 +93,17 @@ std::vector<ScanPoint> ConeDriver::extractForwardPoints(
   return points;
 }
 
+std::vector<ScanPoint> ConeDriver::addVirtualBoundaryPoints(
+  const std::vector<ScanPoint> & points) const
+{
+  std::vector<ScanPoint> augmented;
+  augmented.reserve(points.size() + 2);
+  augmented.push_back(ScanPoint{-forward_fov_half_rad_, max_detect_range_});
+  augmented.insert(augmented.end(), points.begin(), points.end());
+  augmented.push_back(ScanPoint{forward_fov_half_rad_, max_detect_range_});
+  return augmented;
+}
+
 bool ConeDriver::findLargestGapCenter(
   const std::vector<ScanPoint> & points,
   double & target_angle) const
@@ -95,31 +112,73 @@ bool ConeDriver::findLargestGapCenter(
     return false;
   }
 
-  if (points.size() == 1) {
-    // Only a single point detected within range: steer toward the wider open side.
-    const double left_gap = forward_fov_half_rad_ - points.front().angle;
-    const double right_gap = points.front().angle - (-forward_fov_half_rad_);
-    if (left_gap >= right_gap) {
-      target_angle = 0.5 * (points.front().angle + forward_fov_half_rad_);
-    } else {
-      target_angle = 0.5 * (-forward_fov_half_rad_ + points.front().angle);
-    }
-    return true;
-  }
+  const std::vector<ScanPoint> augmented = addVirtualBoundaryPoints(points);
 
   double max_gap = -1.0;
   std::size_t best_idx = 0;
+  bool found = false;
 
-  for (std::size_t i = 0; i + 1 < points.size(); ++i) {
-    const double gap = points[i + 1].angle - points[i].angle;
-    if (gap > max_gap) {
-      max_gap = gap;
+  for (std::size_t i = 0; i + 1 < augmented.size(); ++i) {
+    const ScanPoint & p1 = augmented[i];
+    const ScanPoint & p2 = augmented[i + 1];
+    const double gap_angle = p2.angle - p1.angle;
+    if (gap_angle < min_gap_angle_rad_) {
+      continue;
+    }
+
+    const double x1 = p1.range * std::cos(p1.angle);
+    const double y1 = p1.range * std::sin(p1.angle);
+    const double x2 = p2.range * std::cos(p2.angle);
+    const double y2 = p2.range * std::sin(p2.angle);
+    const double chord_width = std::hypot(x2 - x1, y2 - y1);
+    if (chord_width < min_gap_width_) {
+      continue;
+    }
+
+    if (gap_angle > max_gap) {
+      max_gap = gap_angle;
       best_idx = i;
+      found = true;
     }
   }
 
-  target_angle = 0.5 * (points[best_idx].angle + points[best_idx + 1].angle);
+  if (!found) {
+    return false;
+  }
+
+  target_angle = 0.5 * (augmented[best_idx].angle + augmented[best_idx + 1].angle);
   return true;
+}
+
+double ConeDriver::applySafetyBubbleAvoidance(
+  const std::vector<ScanPoint> & points,
+  double target_angle) const
+{
+  double push_left = 0.0;
+  double push_right = 0.0;
+
+  for (const auto & pt : points) {
+    if (pt.range <= 0.0) {
+      continue;
+    }
+
+    const double bubble_half_angle =
+      (pt.range <= safety_radius_) ? M_PI_2 : std::asin(safety_radius_ / pt.range);
+
+    const double diff = target_angle - pt.angle;
+    if (std::abs(diff) < bubble_half_angle) {
+      if (diff >= 0.0) {
+        // Obstacle is on the right (inner-corner) side of target_angle -> push left.
+        push_left = std::max(push_left, bubble_half_angle - diff);
+      } else {
+        // Obstacle is on the left (inner-corner) side of target_angle -> push right.
+        push_right = std::max(push_right, bubble_half_angle + diff);
+      }
+    }
+  }
+
+  const double corrected = target_angle + push_left - push_right;
+  return std::clamp(corrected, -forward_fov_half_rad_, forward_fov_half_rad_);
 }
 
 void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
@@ -170,11 +229,13 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
     return;
   }
 
+  const double safe_target_angle = applySafetyBubbleAvoidance(forward_points, target_angle);
+
   const double angular_z = std::clamp(
-    angular_kp_ * target_angle,
+    angular_kp_ * safe_target_angle,
     -max_angular_speed_,
     max_angular_speed_);
-  const double linear_x = linear_speed_ * std::max(0.4, std::cos(target_angle));
+  const double linear_x = linear_speed_ * std::max(0.4, std::cos(safe_target_angle));
 
   publishCmdVel(linear_x, angular_z);
 }

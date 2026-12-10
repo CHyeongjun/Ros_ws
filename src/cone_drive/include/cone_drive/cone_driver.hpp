@@ -28,9 +28,14 @@ private:
 
   std::vector<ScanPoint> extractForwardPoints(
     const sensor_msgs::msg::LaserScan & scan) const;
+  std::vector<ScanPoint> addVirtualBoundaryPoints(
+    const std::vector<ScanPoint> & points) const;
   bool findLargestGapCenter(
     const std::vector<ScanPoint> & points,
     double & target_angle) const;
+  double applySafetyBubbleAvoidance(
+    const std::vector<ScanPoint> & points,
+    double target_angle) const;
   static double normalizeAngle(double angle);
 
   void publishCmdVel(double linear_x, double angular_z);
@@ -53,6 +58,9 @@ private:
   double scan_timeout_sec_{0.5};
   double max_detect_range_{0.5};
   double forward_fov_half_rad_{1.5707963267948966};  // 90 deg
+  double safety_radius_{0.155};
+  double min_gap_width_{0.20};
+  double min_gap_angle_rad_{0.3490658503988659};  // 20 deg
   double linear_speed_{0.12};
   double angular_kp_{1.5};
   double max_angular_speed_{1.2};
