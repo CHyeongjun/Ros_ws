@@ -54,8 +54,10 @@ private:
 
   // Finish-line detection state
   bool has_seen_cones_{false};
+  bool crossing_finish_{false};
   bool finished_{false};
   int no_cone_count_{0};
+  rclcpp::Time finish_cross_start_time_;
 
   // Parameters
   double scan_timeout_sec_{0.5};
@@ -71,6 +73,7 @@ private:
   double angular_kp_{1.5};
   double max_angular_speed_{1.2};
   int finish_confirm_scans_{3};
+  double finish_cross_duration_sec_{1.5};
 };
 
 }  // namespace cone_drive

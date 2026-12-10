@@ -11,7 +11,8 @@ using namespace std::chrono_literals;
 
 ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
 : Node("cone_driver", options),
-  last_scan_time_(this->now())
+  last_scan_time_(this->now()),
+  finish_cross_start_time_(this->now())
 {
   scan_timeout_sec_ = this->declare_parameter<double>("scan_timeout_sec", 0.5);
   max_detect_range_ = this->declare_parameter<double>("max_detect_range", 0.50);
@@ -32,6 +33,8 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
   angular_kp_ = this->declare_parameter<double>("angular_kp", 1.5);
   max_angular_speed_ = this->declare_parameter<double>("max_angular_speed", 1.2);
   finish_confirm_scans_ = this->declare_parameter<int>("finish_confirm_scans", 3);
+  finish_cross_duration_sec_ =
+    this->declare_parameter<double>("finish_cross_duration_sec", 1.5);
 
   scan_sub_ = this->create_subscription<sensor_msgs::msg::LaserScan>(
     "/scan",
@@ -263,13 +266,33 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
   if (forward_points.empty()) {
     if (has_seen_cones_) {
       ++no_cone_count_;
-      if (no_cone_count_ >= finish_confirm_scans_) {
+      if (!crossing_finish_) {
+        if (no_cone_count_ >= finish_confirm_scans_) {
+          crossing_finish_ = true;
+          finish_cross_start_time_ = this->now();
+          RCLCPP_INFO(
+            this->get_logger(),
+            "Cones disappeared for %d scans. Driving straight for %.2f s to cross finish line.",
+            no_cone_count_,
+            finish_cross_duration_sec_);
+        }
+        // Keep moving straight slowly while confirming/crossing the finish line.
+        publishCmdVel(linear_speed_, 0.0);
+        return;
+      }
+
+      const double cross_elapsed = (this->now() - finish_cross_start_time_).seconds();
+      if (cross_elapsed >= finish_cross_duration_sec_) {
         finished_ = true;
         RCLCPP_INFO(
           this->get_logger(),
-          "Cones disappeared for %d consecutive scans. Finish line passed; stopping robot.",
-          no_cone_count_);
+          "Finish line crossed (%.2f s). Stopping robot.",
+          cross_elapsed);
+        publishStop();
+      } else {
+        publishCmdVel(linear_speed_, 0.0);
       }
+      return;
     } else {
       RCLCPP_INFO_THROTTLE(
         this->get_logger(),
@@ -277,13 +300,14 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
         2000,
         "Waiting for cones within %.2f m in front...",
         max_detect_range_);
+      publishStop();
+      return;
     }
-    publishStop();
-    return;
   }
 
   has_seen_cones_ = true;
   no_cone_count_ = 0;
+  crossing_finish_ = false;
 
   double target_angle = 0.0;
   if (!findLargestGapCenter(forward_points, target_angle)) {
