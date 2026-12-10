@@ -397,16 +397,28 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
   }
 
   const std::vector<ScanPoint> forward_points = extractForwardPoints(*msg);
+  const std::vector<ConeCluster> cone_clusters = extractConeClusters(forward_points);
 
   const bool has_near_cone = std::any_of(
-    forward_points.begin(),
-    forward_points.end(),
-    [this](const ScanPoint & pt) {
-      return pt.range <= finish_detect_range_;
+    cone_clusters.begin(),
+    cone_clusters.end(),
+    [this](const ConeCluster & c) {
+      return c.range <= finish_detect_range_ && c.width <= max_cone_diameter_;
     });
 
   if (!has_near_cone) {
     if (has_seen_cones_) {
+      // If an obstacle/wall is close in front after leaving the cones, stop immediately.
+      if (isFrontBlocked(forward_points)) {
+        finished_ = true;
+        RCLCPP_INFO(
+          this->get_logger(),
+          "Obstacle detected within %.2f m after finish line. Stopping robot.",
+          front_block_distance_);
+        publishStop();
+        return;
+      }
+
       ++no_cone_count_;
       if (!crossing_finish_) {
         if (no_cone_count_ >= finish_confirm_scans_) {
@@ -452,8 +464,6 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
     no_cone_count_ = 0;
     crossing_finish_ = false;
   }
-
-  const std::vector<ConeCluster> cone_clusters = extractConeClusters(forward_points);
 
   double target_angle = 0.0;
   bool target_found = findConePairMidpoint(cone_clusters, forward_points, target_angle);
