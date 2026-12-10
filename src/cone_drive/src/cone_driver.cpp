@@ -14,24 +14,25 @@ ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
   last_scan_time_(this->now()),
   finish_cross_start_time_(this->now())
 {
-  scan_timeout_sec_ = this->declare_parameter<double>("scan_timeout_sec", 0.5);
-  max_detect_range_ = this->declare_parameter<double>("max_detect_range", 0.50);
+  scan_timeout_sec_ = this->declare_parameter<double>("scan_timeout_sec", scan_timeout_sec_);
+  max_detect_range_ = this->declare_parameter<double>("max_detect_range", max_detect_range_);
   const double forward_fov_half_deg =
     this->declare_parameter<double>("forward_fov_half_deg", 90.0);
   forward_fov_half_rad_ = forward_fov_half_deg * M_PI / 180.0;
-  safety_radius_ = this->declare_parameter<double>("safety_radius", 0.155);
-  min_gap_width_ = this->declare_parameter<double>("min_gap_width", 0.20);
+  safety_radius_ = this->declare_parameter<double>("safety_radius", safety_radius_);
+  min_gap_width_ = this->declare_parameter<double>("min_gap_width", min_gap_width_);
   const double min_gap_angle_deg =
     this->declare_parameter<double>("min_gap_angle_deg", 20.0);
   min_gap_angle_rad_ = min_gap_angle_deg * M_PI / 180.0;
-  front_block_distance_ = this->declare_parameter<double>("front_block_distance", 0.24);
+  front_block_distance_ =
+    this->declare_parameter<double>("front_block_distance", front_block_distance_);
   const double front_block_half_angle_deg =
     this->declare_parameter<double>("front_block_half_angle_deg", 30.0);
   front_block_half_angle_rad_ = front_block_half_angle_deg * M_PI / 180.0;
-  pivot_turn_speed_ = this->declare_parameter<double>("pivot_turn_speed", 0.8);
-  linear_speed_ = this->declare_parameter<double>("linear_speed", 0.12);
-  angular_kp_ = this->declare_parameter<double>("angular_kp", 1.5);
-  max_angular_speed_ = this->declare_parameter<double>("max_angular_speed", 1.2);
+  pivot_turn_speed_ = this->declare_parameter<double>("pivot_turn_speed", pivot_turn_speed_);
+  linear_speed_ = this->declare_parameter<double>("linear_speed", linear_speed_);
+  angular_kp_ = this->declare_parameter<double>("angular_kp", angular_kp_);
+  max_angular_speed_ = this->declare_parameter<double>("max_angular_speed", max_angular_speed_);
   finish_confirm_scans_ =
     this->declare_parameter<int>("finish_confirm_scans", finish_confirm_scans_);
   finish_cross_duration_sec_ =
