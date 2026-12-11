@@ -40,6 +40,8 @@ void ConeDriver::declareParameters()
   max_cone_diameter_ = declare_parameter<double>("max_cone_diameter", max_cone_diameter_);
   min_gap_width_ = declare_parameter<double>("min_gap_width", min_gap_width_);
   min_gap_angle_ = declare_parameter<double>("min_gap_angle", min_gap_angle_);
+  cone_continuity_weight_ =
+    declare_parameter<double>("cone_continuity_weight", cone_continuity_weight_);
   front_stop_dist_ = declare_parameter<double>("front_stop_dist", front_stop_dist_);
   front_stop_half_angle_ =
     declare_parameter<double>("front_stop_half_angle", front_stop_half_angle_);
@@ -358,10 +360,28 @@ double ConeDriver::computeGapDepth(
   return (count > 0) ? (depth_sum / static_cast<double>(count)) : max_detect_range_;
 }
 
+int ConeDriver::countConesAlongAngle(
+  const std::vector<ConeCluster> & wide_clusters,
+  double center_angle) const
+{
+  constexpr double kSectorHalfAngle = 0.61;  // +-35 deg
+  int count = 0;
+  for (const auto & cluster : wide_clusters) {
+    if (cluster.width > max_cone_diameter_ || cluster.range < 0.35) {
+      continue;
+    }
+    if (std::abs(normalizeAngle(cluster.angle - center_angle)) <= kSectorHalfAngle) {
+      ++count;
+    }
+  }
+  return count;
+}
+
 double ConeDriver::computeGapScore(
   const ScanPoint & first,
   const ScanPoint & second,
-  const sensor_msgs::msg::LaserScan & scan) const
+  const sensor_msgs::msg::LaserScan & scan,
+  const std::vector<ConeCluster> & wide_clusters) const
 {
   const double gap_angle = second.angle - first.angle;
   if (gap_angle < min_gap_angle_) {
@@ -376,12 +396,15 @@ double ConeDriver::computeGapScore(
 
   const double depth = computeGapDepth(scan, first.angle, second.angle);
   const double mid_angle = 0.5 * (first.angle + second.angle);
-  return gap_angle * depth * std::max(0.4, std::cos(mid_angle));
+  const int cones_ahead = countConesAlongAngle(wide_clusters, mid_angle);
+  const double cone_bonus = 1.0 + cone_continuity_weight_ * static_cast<double>(cones_ahead);
+  return gap_angle * depth * cone_bonus * std::max(0.4, std::cos(mid_angle));
 }
 
 bool ConeDriver::searchBestGapCenter(
   const std::vector<ScanPoint> & points,
   const sensor_msgs::msg::LaserScan & scan,
+  const std::vector<ConeCluster> & wide_clusters,
   double & target_angle,
   double & best_gap_angle) const
 {
@@ -390,7 +413,7 @@ bool ConeDriver::searchBestGapCenter(
   bool found = false;
 
   for (std::size_t i = 0; i + 1 < points.size(); ++i) {
-    const double score = computeGapScore(points[i], points[i + 1], scan);
+    const double score = computeGapScore(points[i], points[i + 1], scan, wide_clusters);
     if (score > best_score) {
       best_score = score;
       best_idx = i;
@@ -415,10 +438,15 @@ bool ConeDriver::findLargestGapCenter(
   if (points.empty()) {
     return false;
   }
-  if (searchBestGapCenter(points, scan, target_angle, gap_angle)) {
+  const std::vector<ScanPoint> wide_pts =
+    extractPointsInSector(scan, -2.1, 2.1, recovery_search_range_);
+  const std::vector<ConeCluster> wide_clusters = extractConeClusters(wide_pts);
+
+  if (searchBestGapCenter(points, scan, wide_clusters, target_angle, gap_angle)) {
     return true;
   }
-  return searchBestGapCenter(addVirtualBoundaryPoints(points), scan, target_angle, gap_angle);
+  return searchBestGapCenter(
+    addVirtualBoundaryPoints(points), scan, wide_clusters, target_angle, gap_angle);
 }
 
 double ConeDriver::applySafetyBubbleAvoidance(
@@ -550,12 +578,10 @@ void ConeDriver::executePivotTurn(
   double safe_angle,
   const sensor_msgs::msg::LaserScan & scan)
 {
+  (void)safe_angle;
   if (!in_pivot_turn_) {
     in_pivot_turn_ = true;
-    pivot_direction_ =
-      (std::abs(safe_angle) >= 0.25)
-      ? ((safe_angle > 0.0) ? 1.0 : -1.0)
-      : chooseConeDenseDirection(scan);
+    pivot_direction_ = chooseConeDenseDirection(scan);
   }
   const double angular_z = pivot_direction_ * pivot_turn_speed_;
 

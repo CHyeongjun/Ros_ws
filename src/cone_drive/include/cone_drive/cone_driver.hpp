@@ -83,13 +83,18 @@ private:
     const sensor_msgs::msg::LaserScan & scan,
     double start_angle,
     double end_angle) const;
+  int countConesAlongAngle(
+    const std::vector<ConeCluster> & wide_clusters,
+    double center_angle) const;
   double computeGapScore(
     const ScanPoint & first,
     const ScanPoint & second,
-    const sensor_msgs::msg::LaserScan & scan) const;
+    const sensor_msgs::msg::LaserScan & scan,
+    const std::vector<ConeCluster> & wide_clusters) const;
   bool searchBestGapCenter(
     const std::vector<ScanPoint> & points,
     const sensor_msgs::msg::LaserScan & scan,
+    const std::vector<ConeCluster> & wide_clusters,
     double & target_angle,
     double & best_gap_angle) const;
   bool findLargestGapCenter(
@@ -161,6 +166,7 @@ private:
   double max_cone_diameter_{0.25};
   double min_gap_width_{0.29};
   double min_gap_angle_{0.35};
+  double cone_continuity_weight_{0.50};
   double front_stop_dist_{0.25};
   double front_stop_half_angle_{0.52};
   double pivot_turn_speed_{0.80};
