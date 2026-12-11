@@ -80,24 +80,24 @@ void ConeDriver::odomCallback(const nav_msgs::msg::Odometry::SharedPtr odom_msg)
     1.0 - 2.0 * (q.y * q.y + q.z * q.z));
 
   if (!odom_received_) {
-    initial_yaw_ = yaw;
+    avg_yaw_ = yaw;
     odom_received_ = true;
   }
-  relative_yaw_ = normalizeAngle(yaw - initial_yaw_);
+  const double delta = normalizeAngle(yaw - avg_yaw_);
+  avg_yaw_ = normalizeAngle(avg_yaw_ + 0.04 * delta);
+  turn_deviation_ = normalizeAngle(yaw - avg_yaw_);
 }
 
 void ConeDriver::computeFovBounds(double & min_fov, double & max_fov) const
 {
-  const double boost = std::min(std::abs(relative_yaw_), max_fov_boost_);
-  constexpr double kMaxLimit = M_PI - 0.1;
-  constexpr double kMinLimit = 0.70;
+  const double boost = std::min(std::abs(turn_deviation_), max_fov_boost_);
+  constexpr double kMaxLimit = 2.09;  // 120 deg max
+  constexpr double kMinLimit = 1.05;  // 60 deg min
 
-  if (relative_yaw_ < -0.10) {
-    // Turned in '-' direction -> expand '+' search range, tighten '-' side.
+  if (turn_deviation_ < -0.10) {
     max_fov = std::min(kMaxLimit, fov_half_angle_ + boost);
     min_fov = -std::max(kMinLimit, fov_half_angle_ - 0.5 * boost);
-  } else if (relative_yaw_ > 0.10) {
-    // Turned in '+' direction -> expand '-' search range, tighten '+' side.
+  } else if (turn_deviation_ > 0.10) {
     min_fov = -std::min(kMaxLimit, fov_half_angle_ + boost);
     max_fov = std::max(kMinLimit, fov_half_angle_ - 0.5 * boost);
   } else {
@@ -324,13 +324,11 @@ bool ConeDriver::findConePairMidpoint(
 std::vector<ScanPoint> ConeDriver::addVirtualBoundaryPoints(
   const std::vector<ScanPoint> & points) const
 {
-  double min_fov = -fov_half_angle_, max_fov = fov_half_angle_;
-  computeFovBounds(min_fov, max_fov);
   std::vector<ScanPoint> augmented;
   augmented.reserve(points.size() + 2);
-  augmented.push_back(ScanPoint{min_fov, max_detect_range_});
+  augmented.push_back(ScanPoint{-fov_half_angle_, max_detect_range_});
   augmented.insert(augmented.end(), points.begin(), points.end());
-  augmented.push_back(ScanPoint{max_fov, max_detect_range_});
+  augmented.push_back(ScanPoint{fov_half_angle_, max_detect_range_});
   return augmented;
 }
 
@@ -347,11 +345,8 @@ double ConeDriver::computeGapScore(const ScanPoint & first, const ScanPoint & se
     return -1.0;
   }
 
-  double min_fov = -fov_half_angle_, max_fov = fov_half_angle_;
-  computeFovBounds(min_fov, max_fov);
-  const double preferred_angle = std::clamp(-relative_yaw_, min_fov, max_fov);
   const double mid_angle = 0.5 * (first.angle + second.angle);
-  return gap_angle * std::max(0.2, std::cos(mid_angle - preferred_angle));
+  return gap_angle * std::max(0.2, std::cos(mid_angle));
 }
 
 bool ConeDriver::searchBestGapCenter(

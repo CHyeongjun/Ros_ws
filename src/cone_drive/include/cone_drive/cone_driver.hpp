@@ -127,8 +127,8 @@ private:
   bool scan_received_{false};
   bool timed_out_{false};
   bool odom_received_{false};
-  double initial_yaw_{0.0};
-  double relative_yaw_{0.0};
+  double avg_yaw_{0.0};
+  double turn_deviation_{0.0};
 
   bool has_seen_cones_{false};
   bool crossing_finish_{false};
@@ -137,11 +137,11 @@ private:
   rclcpp::Time finish_cross_start_time_;
 
   double scan_timeout_sec_{0.50};
-  double max_detect_range_{0.50};
+  double max_detect_range_{0.75};
   double finish_detect_range_{0.55};
   double recovery_search_range_{1.50};
   double fov_half_angle_{1.75};
-  double max_fov_boost_{0.75};
+  double max_fov_boost_{0.35};
   double safety_radius_{0.155};
   double cluster_distance_threshold_{0.12};
   double max_cone_diameter_{0.25};
