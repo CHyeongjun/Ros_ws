@@ -562,13 +562,10 @@ void ConeDriver::steerFromScan(
   const std::vector<ScanPoint> & forward_points,
   const sensor_msgs::msg::LaserScan & scan)
 {
-  double pair_target = 0.0, pair_angle = 0.0;
-  double gap_target = 0.0, gap_angle = 0.0;
-  const bool has_pair =
-    findConePairMidpoint(clusters, forward_points, pair_target, pair_angle);
-  const bool has_gap = findLargestGapCenter(forward_points, gap_target, gap_angle);
-
-  if (!has_pair && !has_gap) {
+  (void)clusters;
+  double target_angle = 0.0;
+  double gap_angle = 0.0;
+  if (!findLargestGapCenter(forward_points, target_angle, gap_angle)) {
     const double angular_z = chooseConeDenseDirection(scan) * pivot_turn_speed_;
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000,
@@ -577,11 +574,7 @@ void ConeDriver::steerFromScan(
     return;
   }
 
-  // Reject a narrow front outer-wall cone pair when a much wider S-curve exit exists.
-  const bool use_pair = has_pair && (!has_gap || pair_angle >= 0.75 * gap_angle);
-  const double target_angle = use_pair ? pair_target : gap_target;
   const double safe_angle = applySafetyBubbleAvoidance(forward_points, target_angle);
-
   if (isFrontBlocked(forward_points)) {
     executePivotTurn(safe_angle, scan);
   } else {
