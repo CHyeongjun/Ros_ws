@@ -332,7 +332,36 @@ std::vector<ScanPoint> ConeDriver::addVirtualBoundaryPoints(
   return augmented;
 }
 
-double ConeDriver::computeGapScore(const ScanPoint & first, const ScanPoint & second) const
+double ConeDriver::computeGapDepth(
+  const sensor_msgs::msg::LaserScan & scan,
+  double start_angle,
+  double end_angle) const
+{
+  const double min_r = std::max(static_cast<double>(scan.range_min), 0.01);
+  const double max_r = std::min(static_cast<double>(scan.range_max), 2.0);
+  double depth_sum = 0.0;
+  int count = 0;
+
+  for (std::size_t i = 0; i < scan.ranges.size(); ++i) {
+    const double angle = normalizeAngle(
+      static_cast<double>(scan.angle_min) +
+      static_cast<double>(i) * static_cast<double>(scan.angle_increment));
+    if (angle <= start_angle || angle >= end_angle) {
+      continue;
+    }
+    const double eff_r = effectiveBeamRange(scan.ranges[i], min_r, max_r);
+    if (eff_r > 0.0) {
+      depth_sum += eff_r;
+      ++count;
+    }
+  }
+  return (count > 0) ? (depth_sum / static_cast<double>(count)) : max_detect_range_;
+}
+
+double ConeDriver::computeGapScore(
+  const ScanPoint & first,
+  const ScanPoint & second,
+  const sensor_msgs::msg::LaserScan & scan) const
 {
   const double gap_angle = second.angle - first.angle;
   if (gap_angle < min_gap_angle_) {
@@ -345,12 +374,14 @@ double ConeDriver::computeGapScore(const ScanPoint & first, const ScanPoint & se
     return -1.0;
   }
 
+  const double depth = computeGapDepth(scan, first.angle, second.angle);
   const double mid_angle = 0.5 * (first.angle + second.angle);
-  return gap_angle * std::max(0.2, std::cos(mid_angle));
+  return gap_angle * depth * std::max(0.4, std::cos(mid_angle));
 }
 
 bool ConeDriver::searchBestGapCenter(
   const std::vector<ScanPoint> & points,
+  const sensor_msgs::msg::LaserScan & scan,
   double & target_angle,
   double & best_gap_angle) const
 {
@@ -359,7 +390,7 @@ bool ConeDriver::searchBestGapCenter(
   bool found = false;
 
   for (std::size_t i = 0; i + 1 < points.size(); ++i) {
-    const double score = computeGapScore(points[i], points[i + 1]);
+    const double score = computeGapScore(points[i], points[i + 1], scan);
     if (score > best_score) {
       best_score = score;
       best_idx = i;
@@ -377,16 +408,17 @@ bool ConeDriver::searchBestGapCenter(
 
 bool ConeDriver::findLargestGapCenter(
   const std::vector<ScanPoint> & points,
+  const sensor_msgs::msg::LaserScan & scan,
   double & target_angle,
   double & gap_angle) const
 {
   if (points.empty()) {
     return false;
   }
-  if (searchBestGapCenter(points, target_angle, gap_angle)) {
+  if (searchBestGapCenter(points, scan, target_angle, gap_angle)) {
     return true;
   }
-  return searchBestGapCenter(addVirtualBoundaryPoints(points), target_angle, gap_angle);
+  return searchBestGapCenter(addVirtualBoundaryPoints(points), scan, target_angle, gap_angle);
 }
 
 double ConeDriver::applySafetyBubbleAvoidance(
@@ -565,7 +597,7 @@ void ConeDriver::steerFromScan(
   (void)clusters;
   double target_angle = 0.0;
   double gap_angle = 0.0;
-  if (!findLargestGapCenter(forward_points, target_angle, gap_angle)) {
+  if (!findLargestGapCenter(forward_points, scan, target_angle, gap_angle)) {
     const double angular_z = chooseConeDenseDirection(scan) * pivot_turn_speed_;
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000,

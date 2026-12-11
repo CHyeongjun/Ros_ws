@@ -79,13 +79,22 @@ private:
 
   std::vector<ScanPoint> addVirtualBoundaryPoints(
     const std::vector<ScanPoint> & points) const;
-  double computeGapScore(const ScanPoint & first, const ScanPoint & second) const;
+  double computeGapDepth(
+    const sensor_msgs::msg::LaserScan & scan,
+    double start_angle,
+    double end_angle) const;
+  double computeGapScore(
+    const ScanPoint & first,
+    const ScanPoint & second,
+    const sensor_msgs::msg::LaserScan & scan) const;
   bool searchBestGapCenter(
     const std::vector<ScanPoint> & points,
+    const sensor_msgs::msg::LaserScan & scan,
     double & target_angle,
     double & best_gap_angle) const;
   bool findLargestGapCenter(
     const std::vector<ScanPoint> & points,
+    const sensor_msgs::msg::LaserScan & scan,
     double & target_angle,
     double & gap_angle) const;
 
