@@ -13,6 +13,7 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 
 add_executable(cone_driver_node
   src/main.cpp
@@ -28,6 +29,7 @@ ament_target_dependencies(cone_driver_node
   rclcpp
   sensor_msgs
   geometry_msgs
+  nav_msgs
 )
 
 install(TARGETS cone_driver_node
