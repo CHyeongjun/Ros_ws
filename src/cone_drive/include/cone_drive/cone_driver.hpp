@@ -43,6 +43,11 @@ private:
 
   void computeFovBounds(double & min_fov, double & max_fov) const;
 
+  std::vector<ScanPoint> extractPointsInSector(
+    const sensor_msgs::msg::LaserScan & scan,
+    double min_angle,
+    double max_angle,
+    double max_range) const;
   std::vector<ScanPoint> extractForwardPoints(
     const sensor_msgs::msg::LaserScan & scan) const;
   ConeCluster buildCluster(
@@ -90,6 +95,8 @@ private:
   bool isFrontBlocked(const std::vector<ScanPoint> & points) const;
   double chooseWiderSideDirection(
     const sensor_msgs::msg::LaserScan & scan) const;
+  double chooseConeDenseDirection(
+    const sensor_msgs::msg::LaserScan & scan) const;
 
   bool updateFinishState(
     const std::vector<ConeCluster> & clusters,
@@ -132,6 +139,7 @@ private:
   double scan_timeout_sec_{0.50};
   double max_detect_range_{0.50};
   double finish_detect_range_{0.55};
+  double recovery_search_range_{1.50};
   double fov_half_angle_{1.75};
   double max_fov_boost_{0.75};
   double safety_radius_{0.155};

@@ -30,6 +30,8 @@ void ConeDriver::declareParameters()
   scan_timeout_sec_ = declare_parameter<double>("scan_timeout_sec", scan_timeout_sec_);
   max_detect_range_ = declare_parameter<double>("max_detect_range", max_detect_range_);
   finish_detect_range_ = declare_parameter<double>("finish_detect_range", finish_detect_range_);
+  recovery_search_range_ =
+    declare_parameter<double>("recovery_search_range", recovery_search_range_);
   fov_half_angle_ = declare_parameter<double>("fov_half_angle", fov_half_angle_);
   max_fov_boost_ = declare_parameter<double>("max_fov_boost", max_fov_boost_);
   safety_radius_ = declare_parameter<double>("safety_radius", safety_radius_);
@@ -125,25 +127,26 @@ double ConeDriver::effectiveBeamRange(float raw_range, double min_range, double 
   return -1.0;
 }
 
-std::vector<ScanPoint> ConeDriver::extractForwardPoints(
-  const sensor_msgs::msg::LaserScan & scan) const
+std::vector<ScanPoint> ConeDriver::extractPointsInSector(
+  const sensor_msgs::msg::LaserScan & scan,
+  double min_angle,
+  double max_angle,
+  double max_range) const
 {
   std::vector<ScanPoint> points;
   points.reserve(scan.ranges.size());
-  double min_fov = -fov_half_angle_, max_fov = fov_half_angle_;
-  computeFovBounds(min_fov, max_fov);
-  const double min_range = std::max(static_cast<double>(scan.range_min), 0.01);
-  const double max_range = std::min(static_cast<double>(scan.range_max), max_detect_range_);
+  const double min_r = std::max(static_cast<double>(scan.range_min), 0.01);
+  const double max_r = std::min(static_cast<double>(scan.range_max), max_range);
 
   for (std::size_t i = 0; i < scan.ranges.size(); ++i) {
     const double range = static_cast<double>(scan.ranges[i]);
-    if (!std::isfinite(scan.ranges[i]) || range < min_range || range > max_range) {
+    if (!std::isfinite(scan.ranges[i]) || range < min_r || range > max_r) {
       continue;
     }
     const double angle = normalizeAngle(
       static_cast<double>(scan.angle_min) +
       static_cast<double>(i) * static_cast<double>(scan.angle_increment));
-    if (angle >= min_fov && angle <= max_fov) {
+    if (angle >= min_angle && angle <= max_angle) {
       points.push_back(ScanPoint{angle, range});
     }
   }
@@ -152,6 +155,14 @@ std::vector<ScanPoint> ConeDriver::extractForwardPoints(
     points.begin(), points.end(),
     [](const ScanPoint & a, const ScanPoint & b) {return a.angle < b.angle;});
   return points;
+}
+
+std::vector<ScanPoint> ConeDriver::extractForwardPoints(
+  const sensor_msgs::msg::LaserScan & scan) const
+{
+  double min_fov = -fov_half_angle_, max_fov = fov_half_angle_;
+  computeFovBounds(min_fov, max_fov);
+  return extractPointsInSector(scan, min_fov, max_fov, max_detect_range_);
 }
 
 ConeCluster ConeDriver::buildCluster(
@@ -450,6 +461,32 @@ double ConeDriver::chooseWiderSideDirection(const sensor_msgs::msg::LaserScan & 
   return (left_avg >= right_avg) ? 1.0 : -1.0;
 }
 
+double ConeDriver::chooseConeDenseDirection(const sensor_msgs::msg::LaserScan & scan) const
+{
+  constexpr double kSearchHalfAngle = 2.79;  // 160 deg
+  const std::vector<ScanPoint> wide_points =
+    extractPointsInSector(scan, -kSearchHalfAngle, kSearchHalfAngle, recovery_search_range_);
+  const std::vector<ConeCluster> clusters = extractConeClusters(wide_points);
+
+  int left_cones = 0;
+  int right_cones = 0;
+  for (const auto & cluster : clusters) {
+    if (cluster.width > max_cone_diameter_ || std::abs(cluster.angle) < 0.15) {
+      continue;
+    }
+    if (cluster.angle > 0.0) {
+      ++left_cones;
+    } else {
+      ++right_cones;
+    }
+  }
+
+  if (left_cones != right_cones) {
+    return (left_cones > right_cones) ? 1.0 : -1.0;
+  }
+  return chooseWiderSideDirection(scan);
+}
+
 void ConeDriver::handleFinishLineState(const std::vector<ScanPoint> & forward_points)
 {
   if (isFrontBlocked(forward_points)) {
@@ -485,11 +522,12 @@ void ConeDriver::executePivotTurn(
   const sensor_msgs::msg::LaserScan & scan)
 {
   (void)safe_angle;
-  const double angular_z = chooseWiderSideDirection(scan) * pivot_turn_speed_;
+  const double angular_z = chooseConeDenseDirection(scan) * pivot_turn_speed_;
 
   RCLCPP_INFO_THROTTLE(
     get_logger(), *get_clock(), 1000,
-    "Front blocked within %.2f m -> Pivot Turn (%.2f rad/s).", front_stop_dist_, angular_z);
+    "Front blocked within %.2f m -> Pivot Turn toward denser cones (%.2f rad/s).",
+    front_stop_dist_, angular_z);
   publishCmdVel(0.0, angular_z);
 }
 
@@ -536,7 +574,11 @@ void ConeDriver::steerFromScan(
   const bool has_gap = findLargestGapCenter(forward_points, gap_target, gap_angle);
 
   if (!has_pair && !has_gap) {
-    publishCmdVel(0.0, chooseWiderSideDirection(scan) * pivot_turn_speed_);
+    const double angular_z = chooseConeDenseDirection(scan) * pivot_turn_speed_;
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 1000,
+      "Path not found -> rotating toward denser cone clusters (%.2f rad/s).", angular_z);
+    publishCmdVel(0.0, angular_z);
     return;
   }
 
