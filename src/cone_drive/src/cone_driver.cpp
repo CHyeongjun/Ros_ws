@@ -449,12 +449,14 @@ double ConeDriver::applySafetyBubbleAvoidance(
   return std::clamp(target_angle + push_left - push_right, min_fov, max_fov);
 }
 
-bool ConeDriver::isFrontBlocked(const std::vector<ScanPoint> & points) const
+bool ConeDriver::isFrontBlocked(
+  const std::vector<ScanPoint> & points,
+  double threshold_dist) const
 {
   return std::any_of(
     points.begin(), points.end(),
-    [this](const ScanPoint & pt) {
-      return std::abs(pt.angle) <= front_stop_half_angle_ && pt.range <= front_stop_dist_;
+    [this, threshold_dist](const ScanPoint & pt) {
+      return std::abs(pt.angle) <= front_stop_half_angle_ && pt.range <= threshold_dist;
     });
 }
 
@@ -516,7 +518,7 @@ double ConeDriver::chooseConeDenseDirection(const sensor_msgs::msg::LaserScan & 
 
 void ConeDriver::handleFinishLineState(const std::vector<ScanPoint> & forward_points)
 {
-  if (isFrontBlocked(forward_points)) {
+  if (isFrontBlocked(forward_points, front_stop_dist_)) {
     finished_ = true;
     RCLCPP_INFO(get_logger(), "Obstacle within %.2f m after finish line. Stopping.", front_stop_dist_);
     publishStop();
@@ -548,22 +550,30 @@ void ConeDriver::executePivotTurn(
   double safe_angle,
   const sensor_msgs::msg::LaserScan & scan)
 {
-  (void)safe_angle;
-  const double angular_z = chooseConeDenseDirection(scan) * pivot_turn_speed_;
+  if (!in_pivot_turn_) {
+    in_pivot_turn_ = true;
+    pivot_direction_ =
+      (std::abs(safe_angle) >= 0.25)
+      ? ((safe_angle > 0.0) ? 1.0 : -1.0)
+      : chooseConeDenseDirection(scan);
+  }
+  const double angular_z = pivot_direction_ * pivot_turn_speed_;
 
   RCLCPP_INFO_THROTTLE(
     get_logger(), *get_clock(), 1000,
-    "Front blocked within %.2f m -> Pivot Turn toward denser cones (%.2f rad/s).",
+    "Front blocked within %.2f m -> Pivot Turn (%.2f rad/s).",
     front_stop_dist_, angular_z);
   publishCmdVel(0.0, angular_z);
 }
 
 void ConeDriver::executeDriveCommand(double safe_angle)
 {
+  in_pivot_turn_ = false;
+  smoothed_angle_ = 0.65 * safe_angle + 0.35 * smoothed_angle_;
   const double angular_z = std::clamp(
-    angular_kp_ * safe_angle, -max_angular_speed_, max_angular_speed_);
+    angular_kp_ * smoothed_angle_, -max_angular_speed_, max_angular_speed_);
   const double linear_x =
-    base_linear_speed_ * std::max(min_linear_scale_, std::cos(safe_angle));
+    base_linear_speed_ * std::max(min_linear_scale_, std::cos(smoothed_angle_));
   publishCmdVel(linear_x, angular_z);
 }
 
@@ -607,7 +617,8 @@ void ConeDriver::steerFromScan(
   }
 
   const double safe_angle = applySafetyBubbleAvoidance(forward_points, target_angle);
-  if (isFrontBlocked(forward_points)) {
+  const double block_thresh = in_pivot_turn_ ? (front_stop_dist_ + 0.04) : front_stop_dist_;
+  if (isFrontBlocked(forward_points, block_thresh)) {
     executePivotTurn(safe_angle, scan);
   } else {
     executeDriveCommand(safe_angle);
