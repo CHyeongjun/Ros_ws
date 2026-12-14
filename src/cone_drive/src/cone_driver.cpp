@@ -56,6 +56,7 @@ void ConeDriver::declareParameters()
   base_linear_speed_ = declare_parameter<double>("base_linear_speed", base_linear_speed_);
   min_linear_scale_ = declare_parameter<double>("min_linear_scale", min_linear_scale_);
   angular_kp_ = declare_parameter<double>("angular_kp", angular_kp_);
+  angular_kd_ = declare_parameter<double>("angular_kd", angular_kd_);
   max_angular_speed_ = declare_parameter<double>("max_angular_speed", max_angular_speed_);
   finish_empty_ticks_ = declare_parameter<int>("finish_empty_ticks", finish_empty_ticks_);
   finish_cross_duration_sec_ =
@@ -653,6 +654,7 @@ void ConeDriver::executePivotTurn(
 {
   (void)safe_angle;
   smoothed_angle_ = 0.0;
+  prev_angle_ = 0.0;
   if (!in_pivot_turn_) {
     in_pivot_turn_ = true;
     pivot_direction_ = chooseConeDenseDirection(scan);
@@ -669,15 +671,16 @@ void ConeDriver::executePivotTurn(
 void ConeDriver::executeDriveCommand(double safe_angle)
 {
   in_pivot_turn_ = false;
-  // 직선 구간 미세 흔들림(±3 deg 이내)을 제거해 고민 없이 직진한다.
-  constexpr double kStraightDeadband = 0.05;
+  // 직선 구간 미세 흔들림(±4 deg 이내)을 제거하고 PD 제어로 좌우 진동을 억제한다.
+  constexpr double kStraightDeadband = 0.07;
   smoothed_angle_ = (std::abs(safe_angle) < kStraightDeadband) ? 0.0 : safe_angle;
+  const double angle_delta = smoothed_angle_ - prev_angle_;
+  prev_angle_ = smoothed_angle_;
 
-  const double angular_z = std::clamp(
-    angular_kp_ * smoothed_angle_, -max_angular_speed_, max_angular_speed_);
+  const double raw_angular = angular_kp_ * smoothed_angle_ + angular_kd_ * angle_delta;
+  const double angular_z = std::clamp(raw_angular, -max_angular_speed_, max_angular_speed_);
   const double cos_a = std::max(0.0, std::cos(smoothed_angle_));
-  const double linear_x =
-    base_linear_speed_ * std::max(min_linear_scale_, cos_a * cos_a);
+  const double linear_x = base_linear_speed_ * std::max(min_linear_scale_, cos_a);
   publishCmdVel(linear_x, angular_z);
 }
 
