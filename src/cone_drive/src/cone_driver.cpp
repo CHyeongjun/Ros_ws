@@ -687,10 +687,9 @@ void ConeDriver::executeDriveCommand(double safe_angle)
 
   const double raw_angular = angular_kp_ * smoothed_angle_ + angular_kd_ * angle_delta;
   const double angular_z = std::clamp(raw_angular, -max_angular_speed_, max_angular_speed_);
-  // 완만한 선형 감속 곡선으로 커브 탈출 속도를 극대화한다.
-  const double linear_scale =
-    std::max(min_linear_scale_, 1.0 - 0.55 * (std::abs(smoothed_angle_) / fov_half_angle_));
-  publishCmdVel(base_linear_speed_ * linear_scale, angular_z);
+  const double cos_a = std::max(0.0, std::cos(smoothed_angle_));
+  const double linear_x = base_linear_speed_ * std::max(min_linear_scale_, cos_a);
+  publishCmdVel(linear_x, angular_z);
 }
 
 bool ConeDriver::updateFinishState(
@@ -734,7 +733,7 @@ void ConeDriver::steerFromScan(
   }
 
   const double safe_angle = applySafetyBubbleAvoidance(forward_points, target_angle);
-  const double block_thresh = in_pivot_turn_ ? (front_stop_dist_ + 0.02) : front_stop_dist_;
+  const double block_thresh = in_pivot_turn_ ? (front_stop_dist_ + 0.04) : front_stop_dist_;
   if (isFrontBlocked(forward_points, block_thresh)) {
     executePivotTurn(safe_angle, scan);
   } else {

@@ -203,12 +203,12 @@ private:
   double min_gap_width_{0.28};               // 통과 가능한 최소 틈 직선 폭 (m)
   double min_gap_angle_{0.35};               // 통과 가능한 최소 틈 각도 (rad, 약 20 deg)
   double cone_continuity_weight_{0.30};      // 전방 콘 연속성 보너스 가중치
-  double front_stop_dist_{0.21};             // 정면 막힘 Pivot Turn 진입 거리 (m)
+  double front_stop_dist_{0.23};             // 정면 막힘 Pivot Turn 진입 거리 (m)
   double front_stop_half_angle_{0.52};       // 정면 막힘 판정 반각 (rad, 약 30 deg)
-  double pivot_turn_speed_{2.40};            // 제자리 회전 각속도 (rad/s)
+  double pivot_turn_speed_{2.00};            // 제자리 회전 각속도 (rad/s)
   double base_linear_speed_{0.22};           // 터틀봇3 버거 최대 직진 선속도 (m/s)
-  double min_linear_scale_{0.50};            // 급커브 시 최소 선속도 비율
-  double angular_kp_{2.5};                   // 조향 비례 제어 게인 (P gain)
+  double min_linear_scale_{0.35};            // 급커브 시 최소 선속도 비율
+  double angular_kp_{2.4};                   // 조향 비례 제어 게인 (P gain)
   double angular_kd_{0.35};                  // 조향 미분 감쇠 게인 (D gain, 좌우 진동 억제)
   double max_angular_speed_{2.84};           // 터틀봇3 버거 최대 각속도 제한 (rad/s)
   bool enable_high_freq_control_{true};      // 20Hz /odom 보간 제어 루프 활성화 여부
