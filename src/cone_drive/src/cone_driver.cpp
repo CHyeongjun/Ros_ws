@@ -56,6 +56,7 @@ void ConeDriver::declareParameters()
   base_linear_speed_ = declare_parameter<double>("base_linear_speed", base_linear_speed_);
   min_linear_scale_ = declare_parameter<double>("min_linear_scale", min_linear_scale_);
   angular_kp_ = declare_parameter<double>("angular_kp", angular_kp_);
+  angular_kd_ = declare_parameter<double>("angular_kd", angular_kd_);
   max_angular_speed_ = declare_parameter<double>("max_angular_speed", max_angular_speed_);
   finish_empty_ticks_ = declare_parameter<int>("finish_empty_ticks", finish_empty_ticks_);
   finish_cross_duration_sec_ =
@@ -369,29 +370,47 @@ std::vector<ScanPoint> ConeDriver::addVirtualBoundaryPoints(
   return augmented;
 }
 
-// 두 점 사이 각도 구간의 평균 개방 깊이(최대 2.0m)를 구해 막다른 벽 틈을 걸러낸다.
-double ConeDriver::computeGapDepth(
-  const sensor_msgs::msg::LaserScan & scan,
-  double start_angle,
-  double end_angle) const
+// 스캔당 1회만 전체 빔의 (각도, 개방 깊이)를 미리 계산·정렬해 틈 탐색 연산 지연을 없앤다.
+std::vector<ScanPoint> ConeDriver::extractBeamDepths(
+  const sensor_msgs::msg::LaserScan & scan) const
 {
+  std::vector<ScanPoint> depths;
+  depths.reserve(scan.ranges.size());
   const double min_r = std::max(static_cast<double>(scan.range_min), 0.01);
   const double max_r = std::min(static_cast<double>(scan.range_max), 2.0);
-  double depth_sum = 0.0;
-  int count = 0;
 
   for (std::size_t i = 0; i < scan.ranges.size(); ++i) {
+    const double eff_r = effectiveBeamRange(scan.ranges[i], min_r, max_r);
+    if (eff_r <= 0.0) {
+      continue;
+    }
     const double angle = normalizeAngle(
       static_cast<double>(scan.angle_min) +
       static_cast<double>(i) * static_cast<double>(scan.angle_increment));
-    if (angle <= start_angle || angle >= end_angle) {
-      continue;
-    }
-    const double eff_r = effectiveBeamRange(scan.ranges[i], min_r, max_r);
-    if (eff_r > 0.0) {
-      depth_sum += eff_r;
-      ++count;
-    }
+    depths.push_back(ScanPoint{angle, eff_r});
+  }
+
+  std::sort(
+    depths.begin(), depths.end(),
+    [](const ScanPoint & a, const ScanPoint & b) {return a.angle < b.angle;});
+  return depths;
+}
+
+// 미리 정렬된 beam_depths에서 이진 탐색으로 구간 평균 개방 깊이를 빠르게 계산한다.
+double ConeDriver::computeGapDepth(
+  const std::vector<ScanPoint> & beam_depths,
+  double start_angle,
+  double end_angle) const
+{
+  auto it = std::upper_bound(
+    beam_depths.begin(), beam_depths.end(), start_angle,
+    [](double val, const ScanPoint & pt) {return val < pt.angle;});
+
+  double depth_sum = 0.0;
+  int count = 0;
+  for (; it != beam_depths.end() && it->angle < end_angle; ++it) {
+    depth_sum += it->range;
+    ++count;
   }
   return (count > 0) ? (depth_sum / static_cast<double>(count)) : max_detect_range_;
 }
@@ -411,13 +430,13 @@ int ConeDriver::countConesAlongAngle(
       ++count;
     }
   }
-  return count;
+  return std::min(count, 4);
 }
 
 double ConeDriver::computeGapScore(
   const ScanPoint & first,
   const ScanPoint & second,
-  const sensor_msgs::msg::LaserScan & scan,
+  const std::vector<ScanPoint> & beam_depths,
   const std::vector<ConeCluster> & wide_clusters) const
 {
   const double gap_angle = second.angle - first.angle;
@@ -431,16 +450,18 @@ double ConeDriver::computeGapScore(
     return -1.0;
   }
 
-  const double depth = computeGapDepth(scan, first.angle, second.angle);
+  const double depth = computeGapDepth(beam_depths, first.angle, second.angle);
   const double mid_angle = 0.5 * (first.angle + second.angle);
   const int cones_ahead = countConesAlongAngle(wide_clusters, mid_angle);
   const double cone_bonus = 1.0 + cone_continuity_weight_ * static_cast<double>(cones_ahead);
-  return gap_angle * depth * cone_bonus * std::max(0.4, std::cos(mid_angle));
+  const double forward_weight = std::max(0.45, std::cos(mid_angle));
+  const double center_bonus = (first.angle < 0.0 && second.angle > 0.0) ? 1.20 : 1.0;
+  return gap_angle * depth * cone_bonus * forward_weight * center_bonus;
 }
 
 bool ConeDriver::searchBestGapCenter(
   const std::vector<ScanPoint> & points,
-  const sensor_msgs::msg::LaserScan & scan,
+  const std::vector<ScanPoint> & beam_depths,
   const std::vector<ConeCluster> & wide_clusters,
   double & target_angle,
   double & best_gap_angle) const
@@ -450,7 +471,7 @@ bool ConeDriver::searchBestGapCenter(
   bool found = false;
 
   for (std::size_t i = 0; i + 1 < points.size(); ++i) {
-    const double score = computeGapScore(points[i], points[i + 1], scan, wide_clusters);
+    const double score = computeGapScore(points[i], points[i + 1], beam_depths, wide_clusters);
     if (score > best_score) {
       best_score = score;
       best_idx = i;
@@ -475,15 +496,16 @@ bool ConeDriver::findLargestGapCenter(
   if (points.empty()) {
     return false;
   }
+  const std::vector<ScanPoint> beam_depths = extractBeamDepths(scan);
   const std::vector<ScanPoint> wide_pts =
     extractPointsInSector(scan, -2.1, 2.1, recovery_search_range_);
   const std::vector<ConeCluster> wide_clusters = extractConeClusters(wide_pts);
 
-  if (searchBestGapCenter(points, scan, wide_clusters, target_angle, gap_angle)) {
+  if (searchBestGapCenter(points, beam_depths, wide_clusters, target_angle, gap_angle)) {
     return true;
   }
   return searchBestGapCenter(
-    addVirtualBoundaryPoints(points), scan, wide_clusters, target_angle, gap_angle);
+    addVirtualBoundaryPoints(points), beam_depths, wide_clusters, target_angle, gap_angle);
 }
 
 // ============================================================================
@@ -631,6 +653,8 @@ void ConeDriver::executePivotTurn(
   const sensor_msgs::msg::LaserScan & scan)
 {
   (void)safe_angle;
+  smoothed_angle_ = 0.0;
+  prev_angle_ = 0.0;
   if (!in_pivot_turn_) {
     in_pivot_turn_ = true;
     pivot_direction_ = chooseConeDenseDirection(scan);
@@ -647,11 +671,16 @@ void ConeDriver::executePivotTurn(
 void ConeDriver::executeDriveCommand(double safe_angle)
 {
   in_pivot_turn_ = false;
-  smoothed_angle_ = 0.65 * safe_angle + 0.35 * smoothed_angle_;
-  const double angular_z = std::clamp(
-    angular_kp_ * smoothed_angle_, -max_angular_speed_, max_angular_speed_);
-  const double linear_x =
-    base_linear_speed_ * std::max(min_linear_scale_, std::cos(smoothed_angle_));
+  // 직선 구간 미세 흔들림(±4 deg 이내)을 제거하고 PD 제어로 좌우 진동을 억제한다.
+  constexpr double kStraightDeadband = 0.07;
+  smoothed_angle_ = (std::abs(safe_angle) < kStraightDeadband) ? 0.0 : safe_angle;
+  const double angle_delta = smoothed_angle_ - prev_angle_;
+  prev_angle_ = smoothed_angle_;
+
+  const double raw_angular = angular_kp_ * smoothed_angle_ + angular_kd_ * angle_delta;
+  const double angular_z = std::clamp(raw_angular, -max_angular_speed_, max_angular_speed_);
+  const double cos_a = std::max(0.0, std::cos(smoothed_angle_));
+  const double linear_x = base_linear_speed_ * std::max(min_linear_scale_, cos_a);
   publishCmdVel(linear_x, angular_z);
 }
 
