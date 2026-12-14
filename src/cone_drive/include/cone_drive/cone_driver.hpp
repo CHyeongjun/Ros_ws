@@ -153,9 +153,10 @@ private:
   void executeDriveCommand(double safe_angle);
 
   // =========================================================================
-  // [Section 8] 메인 콜백, 워치독 타임아웃 및 속도 명령 발행
+  // [Section 8] 메인 콜백, 고주파 제어 루프, 워치독 타임아웃 및 속도 명령 발행
   // =========================================================================
   void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan_msg);
+  void controlTimerCallback();
   void watchdogCallback();
   void publishCmdVel(double linear_x, double angular_z);
   void publishStop();
@@ -164,6 +165,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_vel_pub_;
+  rclcpp::TimerBase::SharedPtr control_timer_;
   rclcpp::TimerBase::SharedPtr watchdog_timer_;
 
   // --- 런타임 상태 변수 ---
@@ -171,6 +173,7 @@ private:
   bool scan_received_{false};
   bool timed_out_{false};
   bool odom_received_{false};
+  double current_yaw_{0.0};
   double avg_yaw_{0.0};
   double turn_deviation_{0.0};
 
@@ -183,6 +186,9 @@ private:
   double pivot_direction_{1.0};
   double smoothed_angle_{0.0};
   double prev_angle_{0.0};
+  bool has_drive_target_{false};
+  double latest_safe_angle_{0.0};
+  double target_capture_yaw_{0.0};
 
   // --- ROS 2 주행 파라미터 (실행 시 --ros-args -p 로 즉시 튜닝 가능) ---
   double scan_timeout_sec_{0.50};            // /scan 미수신 정지 타임아웃 (s)
@@ -197,14 +203,15 @@ private:
   double min_gap_width_{0.28};               // 통과 가능한 최소 틈 직선 폭 (m)
   double min_gap_angle_{0.35};               // 통과 가능한 최소 틈 각도 (rad, 약 20 deg)
   double cone_continuity_weight_{0.30};      // 전방 콘 연속성 보너스 가중치
-  double front_stop_dist_{0.23};             // 정면 막힘 Pivot Turn 진입 거리 (m)
+  double front_stop_dist_{0.21};             // 정면 막힘 Pivot Turn 진입 거리 (m)
   double front_stop_half_angle_{0.52};       // 정면 막힘 판정 반각 (rad, 약 30 deg)
-  double pivot_turn_speed_{2.00};            // 제자리 회전 각속도 (rad/s)
+  double pivot_turn_speed_{2.40};            // 제자리 회전 각속도 (rad/s)
   double base_linear_speed_{0.22};           // 터틀봇3 버거 최대 직진 선속도 (m/s)
-  double min_linear_scale_{0.35};            // 급커브 시 최소 선속도 비율
-  double angular_kp_{2.4};                   // 조향 비례 제어 게인 (P gain)
+  double min_linear_scale_{0.50};            // 급커브 시 최소 선속도 비율
+  double angular_kp_{2.5};                   // 조향 비례 제어 게인 (P gain)
   double angular_kd_{0.35};                  // 조향 미분 감쇠 게인 (D gain, 좌우 진동 억제)
   double max_angular_speed_{2.84};           // 터틀봇3 버거 최대 각속도 제한 (rad/s)
+  bool enable_high_freq_control_{true};      // 20Hz /odom 보간 제어 루프 활성화 여부
   int finish_empty_ticks_{3};                // 도착선 통과 판정 연속 미검출 스캔 수
   double finish_cross_duration_sec_{0.15};   // 도착선 통과 확정 후 추가 직진 시간 (s)
 };
