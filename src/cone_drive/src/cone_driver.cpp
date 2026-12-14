@@ -9,6 +9,13 @@ namespace cone_drive
 
 using namespace std::chrono_literals;
 
+// ============================================================================
+// [Section 1] 노드 초기화 및 ROS 2 파라미터·인터페이스 설정
+// - 주행 상수를 ROS 2 파라미터로 선언해 재빌드 없이 현장 튜닝을 지원한다.
+// - /scan(SensorDataQoS), /odom 구독 및 /cmd_vel(TwistStamped) 발행,
+//   100ms 주기의 /scan 타임아웃 워치독 타이머를 등록한다.
+// ============================================================================
+
 ConeDriver::ConeDriver(const rclcpp::NodeOptions & options)
 : Node("cone_driver", options),
   last_scan_time_(this->now()),
@@ -74,6 +81,12 @@ void ConeDriver::setupRosInterfaces()
     std::bind(&ConeDriver::watchdogCallback, this));
 }
 
+// ============================================================================
+// [Section 2] Odometry 기반 시야각 보정 및 좌표/각도 유틸리티
+// - /odom 자세에서 최근 주행 방향 대비 틀어짐(turn_deviation_)을 계산한다.
+// - 극좌표 -> 직교좌표 변환, 각도 [-pi, pi] 정규화, 유효 빔 거리 환산을 수행한다.
+// ============================================================================
+
 void ConeDriver::odomCallback(const nav_msgs::msg::Odometry::SharedPtr odom_msg)
 {
   const auto & q = odom_msg->pose.pose.orientation;
@@ -90,6 +103,7 @@ void ConeDriver::odomCallback(const nav_msgs::msg::Odometry::SharedPtr odom_msg)
   turn_deviation_ = normalizeAngle(yaw - avg_yaw_);
 }
 
+// max_fov_boost_ > 0 일 때 회전 반대편 시야각을 동적으로 확장한다.
 void ConeDriver::computeFovBounds(double & min_fov, double & max_fov) const
 {
   const double boost = std::min(std::abs(turn_deviation_), max_fov_boost_);
@@ -118,6 +132,7 @@ std::pair<double, double> ConeDriver::toCartesian(const ScanPoint & point)
   return {point.range * std::cos(point.angle), point.range * std::sin(point.angle)};
 }
 
+// +Inf(개방 공간)는 max_range로 환산하고, NaN/범위 미만 빔은 -1.0으로 무효 처리한다.
 double ConeDriver::effectiveBeamRange(float raw_range, double min_range, double max_range)
 {
   if (std::isinf(raw_range) && raw_range > 0.0f) {
@@ -128,6 +143,13 @@ double ConeDriver::effectiveBeamRange(float raw_range, double min_range, double 
   }
   return -1.0;
 }
+
+// ============================================================================
+// [Section 3] LiDAR 전처리 및 유클리드 거리 기반 콘 군집화
+// - 지정 각도·거리 범위 내 유효 스캔 점을 추출하고 각도 오름차순으로 정렬한다.
+// - 인접 점 간 거리가 cluster_distance_threshold_ 이내면 하나의 콘 군집으로 묶고,
+//   폭(width)이 max_cone_diameter_ 이하인 군집만 실제 콘으로 인정한다.
+// ============================================================================
 
 std::vector<ScanPoint> ConeDriver::extractPointsInSector(
   const sensor_msgs::msg::LaserScan & scan,
@@ -215,6 +237,7 @@ std::vector<ConeCluster> ConeDriver::extractConeClusters(
   return clusters;
 }
 
+// 벽체·수납함(width > max_cone_diameter_)을 제외하고 근접 콘 존재 여부를 판정한다.
 bool ConeDriver::hasNearCone(const std::vector<ConeCluster> & clusters) const
 {
   return std::any_of(
@@ -223,6 +246,12 @@ bool ConeDriver::hasNearCone(const std::vector<ConeCluster> & clusters) const
       return cluster.range <= finish_detect_range_ && cluster.width <= max_cone_diameter_;
     });
 }
+
+// ============================================================================
+// [Section 4] 좌·우 콘 쌍 중점 탐색 (군집 페어링 보조 로직)
+// - 가장 가까운 좌측(y > 0)·우측(y < 0) 콘과 전방 다음 벽 콘을 짝지어
+//   두 벽 그룹의 중점 방향을 계산한다.
+// ============================================================================
 
 void ConeDriver::findNearestConePair(
   const std::vector<ConeCluster> & clusters,
@@ -302,7 +331,6 @@ bool ConeDriver::findConePairMidpoint(
     return false;
   }
 
-  // Group each side with 1 additional cone ahead (L1+L2, R1+R2) to anticipate sharp curves.
   const ConeCluster * left_next = findNextWallCone(clusters, left_near, right_near, nullptr);
   const ConeCluster * right_next = findNextWallCone(clusters, right_near, left_near, left_next);
 
@@ -323,6 +351,13 @@ bool ConeDriver::findConePairMidpoint(
   return true;
 }
 
+// ============================================================================
+// [Section 5] Follow-The-Gap 최대 통과 틈 탐색 (깊이·콘 연속성 가중치)
+// - 실제 콘 사이 틈을 1순위로 탐색하고, 없을 때만 시야 좌우 끝 가상 경계점을 사용한다.
+// - 최소 통과 폭(min_gap_width_)으로 같은 벽 콘 사이 탈출을 차단한다.
+// - 각 틈의 점수 = 각도 폭 * 개방 깊이 * 전방 콘 연속성 보너스 * 정면 가중치.
+// ============================================================================
+
 std::vector<ScanPoint> ConeDriver::addVirtualBoundaryPoints(
   const std::vector<ScanPoint> & points) const
 {
@@ -334,6 +369,7 @@ std::vector<ScanPoint> ConeDriver::addVirtualBoundaryPoints(
   return augmented;
 }
 
+// 두 점 사이 각도 구간의 평균 개방 깊이(최대 2.0m)를 구해 막다른 벽 틈을 걸러낸다.
 double ConeDriver::computeGapDepth(
   const sensor_msgs::msg::LaserScan & scan,
   double start_angle,
@@ -360,6 +396,7 @@ double ConeDriver::computeGapDepth(
   return (count > 0) ? (depth_sum / static_cast<double>(count)) : max_detect_range_;
 }
 
+// 후보 틈 방향(±35 deg) 너머에 이어진 유효 콘 군집 개수를 세어 빈 방 탈출을 방지한다.
 int ConeDriver::countConesAlongAngle(
   const std::vector<ConeCluster> & wide_clusters,
   double center_angle) const
@@ -449,6 +486,12 @@ bool ConeDriver::findLargestGapCenter(
     addVirtualBoundaryPoints(points), scan, wide_clusters, target_angle, gap_angle);
 }
 
+// ============================================================================
+// [Section 6] 안전 버블 회피, 정면 막힘 감지 및 복구 회전 방향 결정
+// - 터틀봇3 버거 전폭(17.8cm)을 고려한 safety_radius_ 안전 버블로 인코너 충돌을 회피한다.
+// - 정면 막힘 또는 경로 유실 시 콘 군집이 더 많은 쪽(동률 시 개방 공간 쪽)으로 회전한다.
+// ============================================================================
+
 double ConeDriver::applySafetyBubbleAvoidance(
   const std::vector<ScanPoint> & points,
   double target_angle) const
@@ -488,6 +531,7 @@ bool ConeDriver::isFrontBlocked(
     });
 }
 
+// 좌·우 ±20~150 deg 구간의 평균 LiDAR 거리를 비교해 더 넓게 열린 방향(+1/-1)을 반환한다.
 double ConeDriver::chooseWiderSideDirection(const sensor_msgs::msg::LaserScan & scan) const
 {
   double left_sum = 0.0, right_sum = 0.0;
@@ -518,6 +562,7 @@ double ConeDriver::chooseWiderSideDirection(const sensor_msgs::msg::LaserScan & 
   return (left_avg >= right_avg) ? 1.0 : -1.0;
 }
 
+// ±160 deg 반경 내 유효 콘 군집 수를 좌·우 비교해 코스가 이어진 방향을 선택한다.
 double ConeDriver::chooseConeDenseDirection(const sensor_msgs::msg::LaserScan & scan) const
 {
   constexpr double kSearchHalfAngle = 2.79;  // 160 deg
@@ -543,6 +588,13 @@ double ConeDriver::chooseConeDenseDirection(const sensor_msgs::msg::LaserScan & 
   }
   return chooseWiderSideDirection(scan);
 }
+
+// ============================================================================
+// [Section 7] 도착선 통과 판정 및 주행/제자리 회전 제어
+// - 콘 통과 후 미검출이 finish_empty_ticks_ 이상 이어지면 짧게 직진해 도착선을 넘고 정지한다.
+// - 정면 막힘 시 Pivot Turn 방향을 잠그고 4cm 히스테리시스로 떨림 없이 회전한다.
+// - 일반 주행 시 조향각 저역 필터와 cos 감속을 적용해 급커브 충돌을 방지한다.
+// ============================================================================
 
 void ConeDriver::handleFinishLineState(const std::vector<ScanPoint> & forward_points)
 {
@@ -650,6 +702,12 @@ void ConeDriver::steerFromScan(
     executeDriveCommand(safe_angle);
   }
 }
+
+// ============================================================================
+// [Section 8] 메인 콜백, 워치독 타임아웃 및 속도 명령 발행
+// - 매 /scan 수신마다 전처리 -> 군집화 -> 도착선 판정 -> 조향 제어 파이프라인을 실행한다.
+// - /scan이 scan_timeout_sec_ 이상 끊기면 안전 정지 명령을 발행한다.
+// ============================================================================
 
 void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan_msg)
 {
