@@ -453,9 +453,9 @@ double ConeDriver::computeGapScore(
   const double mid_angle = 0.5 * (first.angle + second.angle);
   const int cones_ahead = countConesAlongAngle(wide_clusters, mid_angle);
   const double cone_bonus = 1.0 + cone_continuity_weight_ * static_cast<double>(cones_ahead);
-  const double cos_mid = std::max(0.35, std::cos(mid_angle));
-  const double center_bonus = (first.angle < 0.0 && second.angle > 0.0) ? 1.35 : 1.0;
-  return gap_angle * depth * cone_bonus * (cos_mid * cos_mid) * center_bonus;
+  const double forward_weight = std::max(0.45, std::cos(mid_angle));
+  const double center_bonus = (first.angle < 0.0 && second.angle > 0.0) ? 1.20 : 1.0;
+  return gap_angle * depth * cone_bonus * forward_weight * center_bonus;
 }
 
 bool ConeDriver::searchBestGapCenter(
@@ -669,12 +669,15 @@ void ConeDriver::executePivotTurn(
 void ConeDriver::executeDriveCommand(double safe_angle)
 {
   in_pivot_turn_ = false;
-  // 회전 중 지연 없이 즉시 목표 각도를 추종한다 (5Hz 스캔 지연 최소화).
-  smoothed_angle_ = safe_angle;
+  // 직선 구간 미세 흔들림(±3 deg 이내)을 제거해 고민 없이 직진한다.
+  constexpr double kStraightDeadband = 0.05;
+  smoothed_angle_ = (std::abs(safe_angle) < kStraightDeadband) ? 0.0 : safe_angle;
+
   const double angular_z = std::clamp(
     angular_kp_ * smoothed_angle_, -max_angular_speed_, max_angular_speed_);
+  const double cos_a = std::max(0.0, std::cos(smoothed_angle_));
   const double linear_x =
-    base_linear_speed_ * std::max(min_linear_scale_, std::cos(smoothed_angle_));
+    base_linear_speed_ * std::max(min_linear_scale_, cos_a * cos_a);
   publishCmdVel(linear_x, angular_z);
 }
 

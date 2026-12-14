@@ -190,19 +190,19 @@ private:
   double recovery_search_range_{1.50};       // 복구 회전·콘 연속성 탐색 반경 (m)
   double fov_half_angle_{1.65};              // 전방 시야 반각 (rad, 약 95 deg)
   double max_fov_boost_{0.0};                // 회전 편차 기반 비대칭 시야 확장폭 (rad)
-  double safety_radius_{0.165};              // 인코너 안전 버블 반경 (m, 버거 반폭 + 여유)
+  double safety_radius_{0.150};              // 인코너 안전 버블 반경 (m, 버거 반폭 + 여유)
   double cluster_distance_threshold_{0.12};  // 동일 콘 군집화 최대 점 간격 (m)
   double max_cone_diameter_{0.25};           // 유효 콘 최대 폭 (m, 초과 시 벽체로 간주)
-  double min_gap_width_{0.29};               // 통과 가능한 최소 틈 직선 폭 (m)
+  double min_gap_width_{0.28};               // 통과 가능한 최소 틈 직선 폭 (m)
   double min_gap_angle_{0.35};               // 통과 가능한 최소 틈 각도 (rad, 약 20 deg)
-  double cone_continuity_weight_{0.50};      // 전방 콘 연속성 보너스 가중치
-  double front_stop_dist_{0.25};             // 정면 막힘 Pivot Turn 진입 거리 (m)
+  double cone_continuity_weight_{0.30};      // 전방 콘 연속성 보너스 가중치
+  double front_stop_dist_{0.26};             // 정면 막힘 Pivot Turn 진입 거리 (m)
   double front_stop_half_angle_{0.52};       // 정면 막힘 판정 반각 (rad, 약 30 deg)
-  double pivot_turn_speed_{0.80};            // 제자리 회전 각속도 (rad/s)
-  double base_linear_speed_{0.12};           // 기본 직진 선속도 (m/s)
-  double min_linear_scale_{0.20};            // 급커브 시 최소 선속도 비율
-  double angular_kp_{2.6};                   // 조향 비례 제어 게인 (P gain)
-  double max_angular_speed_{1.60};           // 최대 각속도 제한 (rad/s)
+  double pivot_turn_speed_{1.50};            // 제자리 회전 각속도 (rad/s)
+  double base_linear_speed_{0.22};           // 터틀봇3 버거 최대 직진 선속도 (m/s)
+  double min_linear_scale_{0.15};            // 급커브 시 최소 선속도 비율
+  double angular_kp_{3.0};                   // 조향 비례 제어 게인 (P gain)
+  double max_angular_speed_{2.84};           // 터틀봇3 버거 최대 각속도 제한 (rad/s)
   int finish_empty_ticks_{3};                // 도착선 통과 판정 연속 미검출 스캔 수
   double finish_cross_duration_sec_{0.15};   // 도착선 통과 확정 후 추가 직진 시간 (s)
 };
