@@ -58,6 +58,8 @@ void ConeDriver::declareParameters()
   angular_kp_ = declare_parameter<double>("angular_kp", angular_kp_);
   angular_kd_ = declare_parameter<double>("angular_kd", angular_kd_);
   max_angular_speed_ = declare_parameter<double>("max_angular_speed", max_angular_speed_);
+  enable_high_freq_control_ =
+    declare_parameter<bool>("enable_high_freq_control", enable_high_freq_control_);
   finish_empty_ticks_ = declare_parameter<int>("finish_empty_ticks", finish_empty_ticks_);
   finish_cross_duration_sec_ =
     declare_parameter<double>("finish_cross_duration_sec", finish_cross_duration_sec_);
@@ -76,6 +78,10 @@ void ConeDriver::setupRosInterfaces()
     std::bind(&ConeDriver::odomCallback, this, std::placeholders::_1));
 
   cmd_vel_pub_ = this->create_publisher<geometry_msgs::msg::TwistStamped>("/cmd_vel", 10);
+
+  control_timer_ = this->create_wall_timer(
+    50ms,
+    std::bind(&ConeDriver::controlTimerCallback, this));
 
   watchdog_timer_ = this->create_wall_timer(
     100ms,
@@ -99,6 +105,7 @@ void ConeDriver::odomCallback(const nav_msgs::msg::Odometry::SharedPtr odom_msg)
     avg_yaw_ = yaw;
     odom_received_ = true;
   }
+  current_yaw_ = yaw;
   const double delta = normalizeAngle(yaw - avg_yaw_);
   avg_yaw_ = normalizeAngle(avg_yaw_ + 0.04 * delta);
   turn_deviation_ = normalizeAngle(yaw - avg_yaw_);
@@ -653,6 +660,7 @@ void ConeDriver::executePivotTurn(
   const sensor_msgs::msg::LaserScan & scan)
 {
   (void)safe_angle;
+  has_drive_target_ = false;
   smoothed_angle_ = 0.0;
   prev_angle_ = 0.0;
   if (!in_pivot_turn_) {
@@ -715,6 +723,7 @@ void ConeDriver::steerFromScan(
   double target_angle = 0.0;
   double gap_angle = 0.0;
   if (!findLargestGapCenter(forward_points, scan, target_angle, gap_angle)) {
+    has_drive_target_ = false;
     const double angular_z = chooseConeDenseDirection(scan) * pivot_turn_speed_;
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000,
@@ -728,15 +737,32 @@ void ConeDriver::steerFromScan(
   if (isFrontBlocked(forward_points, block_thresh)) {
     executePivotTurn(safe_angle, scan);
   } else {
+    latest_safe_angle_ = safe_angle;
+    target_capture_yaw_ = current_yaw_;
+    has_drive_target_ = true;
     executeDriveCommand(safe_angle);
   }
 }
 
 // ============================================================================
-// [Section 8] 메인 콜백, 워치독 타임아웃 및 속도 명령 발행
+// [Section 8] 메인 콜백, 고주파 제어 루프, 워치독 타임아웃 및 속도 명령 발행
 // - 매 /scan 수신마다 전처리 -> 군집화 -> 도착선 판정 -> 조향 제어 파이프라인을 실행한다.
+// - /scan 사이(0.2s)에도 20Hz(50ms)로 /odom yaw 변화량을 반영해 실시간 조향을 보정한다.
 // - /scan이 scan_timeout_sec_ 이상 끊기면 안전 정지 명령을 발행한다.
 // ============================================================================
+
+void ConeDriver::controlTimerCallback()
+{
+  if (!enable_high_freq_control_ || !scan_received_ || timed_out_ ||
+    finished_ || in_pivot_turn_ || crossing_finish_ || !has_drive_target_)
+  {
+    return;
+  }
+  const double yaw_rotated =
+    odom_received_ ? normalizeAngle(current_yaw_ - target_capture_yaw_) : 0.0;
+  const double live_angle = normalizeAngle(latest_safe_angle_ - yaw_rotated);
+  executeDriveCommand(live_angle);
+}
 
 void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan_msg)
 {
@@ -747,6 +773,7 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan_
     timed_out_ = false;
   }
   if (finished_) {
+    has_drive_target_ = false;
     publishStop();
     return;
   }
@@ -754,6 +781,7 @@ void ConeDriver::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan_
   const std::vector<ScanPoint> forward_points = extractForwardPoints(*scan_msg);
   const std::vector<ConeCluster> cone_clusters = extractConeClusters(forward_points);
   if (updateFinishState(cone_clusters, forward_points)) {
+    has_drive_target_ = false;
     return;
   }
   steerFromScan(cone_clusters, forward_points, *scan_msg);
