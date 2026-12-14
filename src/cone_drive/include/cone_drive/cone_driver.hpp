@@ -96,8 +96,10 @@ private:
   // =========================================================================
   std::vector<ScanPoint> addVirtualBoundaryPoints(
     const std::vector<ScanPoint> & points) const;
+  std::vector<ScanPoint> extractBeamDepths(
+    const sensor_msgs::msg::LaserScan & scan) const;
   double computeGapDepth(
-    const sensor_msgs::msg::LaserScan & scan,
+    const std::vector<ScanPoint> & beam_depths,
     double start_angle,
     double end_angle) const;
   int countConesAlongAngle(
@@ -106,11 +108,11 @@ private:
   double computeGapScore(
     const ScanPoint & first,
     const ScanPoint & second,
-    const sensor_msgs::msg::LaserScan & scan,
+    const std::vector<ScanPoint> & beam_depths,
     const std::vector<ConeCluster> & wide_clusters) const;
   bool searchBestGapCenter(
     const std::vector<ScanPoint> & points,
-    const sensor_msgs::msg::LaserScan & scan,
+    const std::vector<ScanPoint> & beam_depths,
     const std::vector<ConeCluster> & wide_clusters,
     double & target_angle,
     double & best_gap_angle) const;
@@ -199,8 +201,8 @@ private:
   double pivot_turn_speed_{0.80};            // 제자리 회전 각속도 (rad/s)
   double base_linear_speed_{0.12};           // 기본 직진 선속도 (m/s)
   double min_linear_scale_{0.20};            // 급커브 시 최소 선속도 비율
-  double angular_kp_{2.2};                   // 조향 비례 제어 게인 (P gain)
-  double max_angular_speed_{1.20};           // 최대 각속도 제한 (rad/s)
+  double angular_kp_{2.6};                   // 조향 비례 제어 게인 (P gain)
+  double max_angular_speed_{1.60};           // 최대 각속도 제한 (rad/s)
   int finish_empty_ticks_{3};                // 도착선 통과 판정 연속 미검출 스캔 수
   double finish_cross_duration_sec_{0.15};   // 도착선 통과 확정 후 추가 직진 시간 (s)
 };
