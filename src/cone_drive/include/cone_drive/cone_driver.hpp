@@ -192,7 +192,7 @@ private:
 
   // --- ROS 2 주행 파라미터 (실행 시 --ros-args -p 로 즉시 튜닝 가능) ---
   double scan_timeout_sec_{0.50};            // /scan 미수신 정지 타임아웃 (s)
-  double max_detect_range_{0.55};            // 주행용 전방 콘 인식 거리 (m)
+  double max_detect_range_{0.65};            // 주행용 전방 콘 인식 거리 (m)
   double finish_detect_range_{0.55};         // 도착선 판정용 근접 콘 감지 거리 (m)
   double recovery_search_range_{1.50};       // 복구 회전·콘 연속성 탐색 반경 (m)
   double fov_half_angle_{1.65};              // 전방 시야 반각 (rad, 약 95 deg)
@@ -207,7 +207,7 @@ private:
   double front_stop_half_angle_{0.52};       // 정면 막힘 판정 반각 (rad, 약 30 deg)
   double pivot_turn_speed_{2.00};            // 제자리 회전 각속도 (rad/s)
   double base_linear_speed_{0.22};           // 터틀봇3 버거 최대 직진 선속도 (m/s)
-  double min_linear_scale_{0.35};            // 급커브 시 최소 선속도 비율
+  double min_linear_scale_{0.38};            // 급커브 시 최소 선속도 비율
   double angular_kp_{2.4};                   // 조향 비례 제어 게인 (P gain)
   double angular_kd_{0.35};                  // 조향 미분 감쇠 게인 (D gain, 좌우 진동 억제)
   double max_angular_speed_{2.84};           // 터틀봇3 버거 최대 각속도 제한 (rad/s)
